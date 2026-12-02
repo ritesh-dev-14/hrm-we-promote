@@ -181,6 +181,19 @@ exports.updateProject = async (req, res, next) => {
   }
 };
 
+exports.updateMonthlyBudget = async (req, res, next) => {
+  try {
+    const data = await service.updateMonthlyBudget(
+      req.user,
+      req.params.id,
+      req.body
+    );
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+};
+
 exports.uploadProjectEndScreen = async (req, res, next) => {
   try {
     if (!req.file?.buffer) {

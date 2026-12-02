@@ -121,6 +121,12 @@ exports.updateProjectLogoSchema = Joi.object({
   logo: Joi.string().uri().allow(null),
 }).unknown(false);
 
+exports.updateMonthlyBudgetSchema = Joi.object({
+  month: Joi.number().integer().min(1).max(12).required(),
+  year: Joi.number().integer().min(2000).max(9999).required(),
+  amount: Joi.number().min(0).required(),
+}).unknown(false);
+
 exports.renewProjectSchema = Joi.object({
   renewalDate: Joi.date().required(),
 }).unknown(false);

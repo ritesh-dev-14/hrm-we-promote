@@ -84,7 +84,15 @@ exports.getControlTowerStats = async () => {
       where: {
         department: marketingDepartmentFilter,
       },
-      select: { id: true, projectName: true, clientName: true, monthlyBudget: true, status: true },
+      select: {
+        id: true,
+        projectName: true,
+        clientName: true,
+        status: true,
+        monthlyBudgets: {
+          select: { month: true, year: true, amount: true },
+        },
+      },
     }),
     prisma.marketingReport.groupBy({
       by: ["projectId", "date"],
@@ -130,17 +138,26 @@ exports.getControlTowerStats = async () => {
   }).length;
   
   // ── Monthly Budget ──
-  let totalMonthlyBudget = 0;
-  const budgetBreakdown = marketingProjects.map(p => {
-    const budget = p.monthlyBudget || 0;
-    if (p.status === "ONGOING") totalMonthlyBudget += budget;
-    return {
-      projectId: p.id,
-      projectName: p.projectName,
-      clientName: p.clientName,
-      amount: budget
-    };
-  }).filter(p => p.amount > 0).sort((a, b) => b.amount - a.amount);
+  const monthlyBudgetBreakdown = marketingProjects.flatMap((project) =>
+    project.monthlyBudgets.map((budget) => ({
+      projectId: project.id,
+      projectName: project.projectName,
+      clientName: project.clientName,
+      month: budget.month,
+      year: budget.year,
+      amount: budget.amount,
+    })),
+  );
+  const currentMonthBudgets = monthlyBudgetBreakdown.filter(
+    (item) => item.year === now.getFullYear() && item.month === now.getMonth() + 1,
+  );
+  const totalMonthlyBudget = currentMonthBudgets.reduce((total, item) => {
+    const project = marketingProjects.find((candidate) => candidate.id === item.projectId);
+    return project?.status === "ONGOING" ? total + item.amount : total;
+  }, 0);
+  const budgetBreakdown = currentMonthBudgets
+    .filter((item) => item.amount > 0)
+    .sort((a, b) => b.amount - a.amount);
   
   const monthlySpendByProject = new Map();
   marketingReports.forEach((report) => {
@@ -202,6 +219,7 @@ exports.getControlTowerStats = async () => {
       contentPiecesDue,
       totalMonthlyBudget,
       budgetBreakdown,
+      monthlyBudgetBreakdown,
       totalMonthlySpent,
       spentBreakdown,
       monthlySpendBreakdown,

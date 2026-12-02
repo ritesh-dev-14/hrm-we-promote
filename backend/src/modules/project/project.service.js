@@ -483,6 +483,9 @@ exports.getProjects = async (user, query = {}) => {
           startDate: true,
           endDate: true,
           monthlyBudget: true,
+          monthlyBudgets: {
+            select: { month: true, year: true, amount: true },
+          },
           objective: true,
           area: true,
           fundsAddedBy: true,
@@ -1404,6 +1407,50 @@ exports.updateProject = async (user, projectId, body) => {
   }
 
   return formatted;
+};
+
+exports.updateMonthlyBudget = async (user, projectId, { month, year, amount }) => {
+  if (user.role !== "MANAGER") {
+    throw new ApiError(403, ERRORS.AUTH.ACCESS_DENIED);
+  }
+
+  const project = await prisma.project.findUnique({
+    where: { id: projectId },
+    select: {
+      id: true,
+      department: { select: { name: true } },
+      assignments: {
+        where: { managerId: user.id },
+        select: { managerId: true },
+      },
+    },
+  });
+
+  if (!project) {
+    throw new ApiError(404, {
+      code: ERRORS.VALIDATION.INVALID_INPUT.code,
+      message: "Project not found.",
+    });
+  }
+
+  if (!project.assignments.length) {
+    throw new ApiError(403, ERRORS.AUTH.ACCESS_DENIED);
+  }
+
+  if (!/marketing|meta|ads/i.test(project.department.name)) {
+    throw new ApiError(400, {
+      code: ERRORS.VALIDATION.INVALID_INPUT.code,
+      message: "Monthly budgets can only be updated for Marketing projects.",
+    });
+  }
+
+  return prisma.projectMonthlyBudget.upsert({
+    where: {
+      projectId_year_month: { projectId, year, month },
+    },
+    create: { projectId, year, month, amount },
+    update: { amount },
+  });
 };
 
 const assertCanUpdateProjectEndScreen = async (user, projectId) => {

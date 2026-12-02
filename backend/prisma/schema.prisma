@@ -577,6 +577,7 @@ model Project {
   department                 Department                  @relation(fields: [departmentId], references: [id])
   createdBy                  User?                       @relation("CreatedProjects", fields: [createdById], references: [id])
   assignments                ProjectAssignment[]
+  monthlyBudgets             ProjectMonthlyBudget[]
   monthlySheets              ProjectMonthlySheet[]
   tasks                      Task[]                      @relation("TaskProject")
   seoTasks                   SeoTask[]
@@ -591,6 +592,21 @@ model Project {
   shootWorkspaces            ShootWorkspace[]
   pendingItems               ProjectPendingItem[]
   onboardingItems            ProjectOnboardingItem[]
+}
+
+model ProjectMonthlyBudget {
+  id        String   @id @default(uuid())
+  projectId String
+  month     Int
+  year      Int
+  amount    Float
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, year, month])
+  @@index([year, month])
 }
 
 model ProjectOnboardingItem {

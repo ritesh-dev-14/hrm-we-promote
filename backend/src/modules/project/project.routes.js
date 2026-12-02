@@ -16,6 +16,7 @@ const {
   createProjectSchema,
   updateProjectSchema,
   updateProjectLogoSchema,
+  updateMonthlyBudgetSchema,
   renewProjectSchema,
 } = require("./project.validation");
 const {
@@ -66,6 +67,14 @@ router.post(
 );
 
 router.get("/:id", auth, controller.getProjectById);
+
+router.patch(
+  "/:id/monthly-budget",
+  auth,
+  role("MANAGER"),
+  validate(updateMonthlyBudgetSchema),
+  controller.updateMonthlyBudget
+);
 
 router.patch(
   "/:id",
