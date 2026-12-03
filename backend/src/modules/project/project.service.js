@@ -15,6 +15,16 @@ const FREQUENCY_DEPARTMENTS = [
   "Social Media Department",
 ];
 
+const isFrequencyDepartmentName = (departmentName = "") => {
+  const normalizedName = departmentName.toLowerCase();
+  return (
+    FREQUENCY_DEPARTMENTS.some((name) => normalizedName === name.toLowerCase()) ||
+    normalizedName.includes("seo") ||
+    normalizedName.includes("social media") ||
+    normalizedName.includes("smm")
+  );
+};
+
 const SEO_DEPARTMENTS = [
   "SEO",
   "SEO Department",
@@ -204,7 +214,7 @@ exports.createProject = async (user, body) => {
     });
   }
 
-  const isFrequencyDepartment = FREQUENCY_DEPARTMENTS.includes(department.name);
+  const isFrequencyDepartment = isFrequencyDepartmentName(department.name);
   const isSocialMediaDepartment = [
     "Social Media",
     "Social Media Department",
@@ -1070,7 +1080,7 @@ exports.updateProject = async (user, projectId, body) => {
     }
   }
 
-  const isFrequencyDepartment = FREQUENCY_DEPARTMENTS.includes(department.name);
+  const isFrequencyDepartment = isFrequencyDepartmentName(department.name);
   const isSocialMediaDepartment = [
     "Social Media",
     "Social Media Department",
@@ -1162,7 +1172,7 @@ exports.updateProject = async (user, projectId, body) => {
 
   if (isSocialMediaDepartment) {
     // 🔥 Only require fields if project is NEWLY moving to Social Media department
-    const isMovingToSocialMedia = body.departmentId && !FREQUENCY_DEPARTMENTS.includes(project.department.name);
+    const isMovingToSocialMedia = body.departmentId && !isFrequencyDepartmentName(project.department.name);
     
     if (isMovingToSocialMedia) {
       // When moving TO Social Media, require all credential fields
@@ -1570,7 +1580,7 @@ exports.renewProject = async (user, projectId, body) => {
     }
   }
 
-  if (!FREQUENCY_DEPARTMENTS.includes(project.department.name)) {
+  if (!isFrequencyDepartmentName(project.department.name)) {
     throw new ApiError(400, {
       code: ERRORS.VALIDATION.INVALID_INPUT.code,
       message: "Only SEO and Social Media projects can be renewed.",
