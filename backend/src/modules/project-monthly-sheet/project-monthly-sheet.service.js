@@ -463,6 +463,7 @@ exports.updateProjectMonthlySheet = async (user, projectId, sheetId, body) => {
   if (body.days && Array.isArray(body.days)) {
     const existingDays = sheet.days || [];
     const existingDaysByIdMap = new Map();
+    const retainedDayIds = [];
 
     existingDays.forEach((d) => {
       existingDaysByIdMap.set(d.id, d);
@@ -504,6 +505,7 @@ exports.updateProjectMonthlySheet = async (user, projectId, sheetId, body) => {
         : null;
 
       if (existingDay) {
+        retainedDayIds.push(existingDay.id);
         // Update existing day record IN-PLACE so day ID and shootSubTask relations are preserved!
         await prisma.projectMonthlySheetDay.update({
           where: { id: existingDay.id },
@@ -524,7 +526,7 @@ exports.updateProjectMonthlySheet = async (user, projectId, sheetId, body) => {
         });
       } else {
         // Create new day record if it didn't exist before
-        await prisma.projectMonthlySheetDay.create({
+        const createdDay = await prisma.projectMonthlySheetDay.create({
           data: {
             sheetId,
             date: inputDate,
@@ -541,16 +543,14 @@ exports.updateProjectMonthlySheet = async (user, projectId, sheetId, body) => {
             description: dayInput.description || null,
           },
         });
+        retainedDayIds.push(createdDay.id);
       }
     }
 
-    const submittedDayIds = body.days
-      .filter((dayInput) => dayInput.id)
-      .map((dayInput) => dayInput.id);
     await prisma.projectMonthlySheetDay.deleteMany({
       where: {
         sheetId,
-        ...(submittedDayIds.length ? { id: { notIn: submittedDayIds } } : {}),
+        ...(retainedDayIds.length ? { id: { notIn: retainedDayIds } } : {}),
       },
     });
   }

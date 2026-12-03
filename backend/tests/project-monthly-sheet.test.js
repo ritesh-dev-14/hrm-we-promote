@@ -37,9 +37,11 @@ const mockUpdate = (remainingDays) => {
     sheetFindUnique: prisma.projectMonthlySheet.findUnique,
     sheetUpdate: prisma.projectMonthlySheet.update,
     dayUpdate: prisma.projectMonthlySheetDay.update,
+    dayCreate: prisma.projectMonthlySheetDay.create,
     dayDeleteMany: prisma.projectMonthlySheetDay.deleteMany,
   };
   let deleteManyArgs;
+  let dayCreateArgs;
   let sheetUpdateCalls = 0;
 
   prisma.project.findUnique = async () => ({
@@ -52,6 +54,10 @@ const mockUpdate = (remainingDays) => {
     days: [makeDay("keep-day"), makeDay("removed-day")],
   });
   prisma.projectMonthlySheetDay.update = async () => ({});
+  prisma.projectMonthlySheetDay.create = async (args) => {
+    dayCreateArgs = args;
+    return { id: "new-day" };
+  };
   prisma.projectMonthlySheetDay.deleteMany = async (args) => {
     deleteManyArgs = args;
     return { count: 1 };
@@ -80,12 +86,14 @@ const mockUpdate = (remainingDays) => {
 
   return {
     getDeleteManyArgs: () => deleteManyArgs,
+    getDayCreateArgs: () => dayCreateArgs,
     restore: () => {
       prisma.project.findUnique = originals.projectFindUnique;
       prisma.projectMonthlySheet.findFirst = originals.sheetFindFirst;
       prisma.projectMonthlySheet.findUnique = originals.sheetFindUnique;
       prisma.projectMonthlySheet.update = originals.sheetUpdate;
       prisma.projectMonthlySheetDay.update = originals.dayUpdate;
+      prisma.projectMonthlySheetDay.create = originals.dayCreate;
       prisma.projectMonthlySheetDay.deleteMany = originals.dayDeleteMany;
     },
   };
@@ -103,6 +111,39 @@ test("updating a monthly sheet deletes rows omitted from the submitted calendar"
       where: { sheetId, id: { notIn: ["keep-day"] } },
     });
     assert.deepEqual(updated.days.map((day) => day.id), ["keep-day"]);
+  } finally {
+    mocks.restore();
+  }
+});
+
+test("monthly sheet updates retain newly added calendar rows", async () => {
+  const mocks = mockUpdate([makeDay("keep-day"), makeDay("new-day")]);
+  const newDate = new Date("2026-11-02T00:00:00.000Z");
+
+  try {
+    const updated = await service.updateProjectMonthlySheet(manager, projectId, sheetId, {
+      days: [
+        { id: "keep-day", date: dayDate.toISOString() },
+        {
+          date: newDate.toISOString(),
+          reelType: null,
+          postType: null,
+          videoType: "HORIZONTAL",
+          title: "",
+          referenceLinks: [],
+          contentUploadLinks: [],
+          videoUploadLinks: [],
+          script: "",
+          description: "",
+        },
+      ],
+    });
+
+    assert.equal(mocks.getDayCreateArgs().data.date.toISOString(), newDate.toISOString());
+    assert.deepEqual(mocks.getDeleteManyArgs(), {
+      where: { sheetId, id: { notIn: ["keep-day", "new-day"] } },
+    });
+    assert.deepEqual(updated.days.map((day) => day.id), ["keep-day", "new-day"]);
   } finally {
     mocks.restore();
   }
