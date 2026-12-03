@@ -37,6 +37,33 @@ exports.getMyReports = async (req, res, next) => {
   }
 };
 
+exports.getCalendar = async (req, res, next) => {
+  try {
+    const data = await service.getCalendar(req.user, req.query);
+    res.json({ success: true, data });
+  } catch (error) {
+    next(error);
+  }
+};
+
+exports.saveCalendar = async (req, res, next) => {
+  try {
+    const data = await service.saveCalendar(req.user, req.body);
+    res.json({ success: true, data });
+  } catch (error) {
+    next(error);
+  }
+};
+
+exports.getUploads = async (req, res, next) => {
+  try {
+    const data = await service.getUploads(req.user);
+    res.json({ success: true, data });
+  } catch (error) {
+    next(error);
+  }
+};
+
 exports.getAllReports = async (req, res, next) => {
   try {
     const data = await service.getAllReports(req.query);

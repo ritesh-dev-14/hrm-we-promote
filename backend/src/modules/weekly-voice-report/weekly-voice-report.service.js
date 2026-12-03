@@ -2,11 +2,85 @@ const prisma = require("../../config/prisma");
 const ApiError = require("../../utils/ApiError");
 const cloudinary = require("../../utils/cloudinary");
 
+const parseCalendarDate = (value) => {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value
+    ? null
+    : date;
+};
+
+const calendarDateKey = (date) => new Date(date).toISOString().slice(0, 10);
+const weeklyPeriodFromDate = (date) => {
+  const year = date.getUTCFullYear();
+  const yearStart = Date.UTC(year, 0, 1);
+  return {
+    year,
+    weekNumber: Math.floor((date.getTime() - yearStart) / (7 * 24 * 60 * 60 * 1000)) + 1,
+  };
+};
+const isAllowedVoiceDepartment = (departmentName) => {
+  const name = String(departmentName || "").toLowerCase();
+  return name.includes("seo") || name.includes("social") || name.includes("smm")
+    || name.includes("marketing") || name.includes("meta");
+};
+const parseReportClients = (clients) => {
+  if (Array.isArray(clients)) return clients;
+  if (typeof clients !== "string") return [];
+  try {
+    const parsed = JSON.parse(clients);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+};
+
 exports.submitReport = async (user, body, files, singleFile) => {
   const { department, clients, weekNumber, year, reportType: requestedReportType, reason } = body;
   
   if (!department || !weekNumber || !year) {
     throw new ApiError(400, "Missing required fields (department, weekNumber, year)");
+  }
+
+  let rawClients = clients || [];
+  if (typeof rawClients === "string") {
+    try {
+      rawClients = JSON.parse(rawClients);
+    } catch {
+      throw new ApiError(400, "A valid project list is required.");
+    }
+  }
+  if (!Array.isArray(rawClients)) {
+    throw new ApiError(400, "A valid project list is required.");
+  }
+  const parsedClients = rawClients.map((client) => ({
+    ...client,
+    ...(reason && reason.trim() ? { reason: reason.trim() } : {}),
+  }));
+  const scheduledDate = body.scheduledDate ? parseCalendarDate(body.scheduledDate) : null;
+  if (body.scheduledDate && !scheduledDate) {
+    throw new ApiError(400, "A valid scheduled report date is required.");
+  }
+  if (scheduledDate) {
+    const period = weeklyPeriodFromDate(scheduledDate);
+    if (Number(weekNumber) !== period.weekNumber || Number(year) !== period.year) {
+      throw new ApiError(400, "The selected report week does not match the scheduled date.");
+    }
+    if (parsedClients.length === 0 || parsedClients.some((client) => !client.id)) {
+      throw new ApiError(400, "A scheduled project is required for this report.");
+    }
+    const scheduledEntries = await prisma.weeklyVoiceCalendarEntry.findMany({
+      where: {
+        date: scheduledDate,
+        projectId: { in: parsedClients.map((client) => String(client.id)) },
+        project: { assignments: { some: { managerId: user.id } } },
+      },
+      select: { projectId: true },
+    });
+    const scheduledProjectIds = new Set(scheduledEntries.map((entry) => entry.projectId));
+    if (parsedClients.some((client) => !scheduledProjectIds.has(String(client.id)))) {
+      throw new ApiError(400, "One or more projects are not assigned to you for that report date.");
+    }
   }
 
   // Extract audio file if provided
@@ -89,17 +163,6 @@ exports.submitReport = async (user, body, files, singleFile) => {
     throw new ApiError(400, "Invalid report type. Expected 'VOICE', 'SCREENSHOTS', or 'UNABLE_TO_SUBMIT'.");
   }
 
-  const rawClients = clients
-    ? typeof clients === "string"
-      ? JSON.parse(clients)
-      : clients
-    : [];
-
-  const parsedClients = rawClients.map((c) => ({
-    ...c,
-    ...(reason && reason.trim() ? { reason: reason.trim() } : {})
-  }));
-
   // Check if an existing report for this manager, weekNumber, year, and client exists (Revision / Re-submit)
   const targetClientId = parsedClients[0]?.id;
   let existingReport = null;
@@ -128,6 +191,7 @@ exports.submitReport = async (user, body, files, singleFile) => {
       where: { id: existingReport.id },
       data: {
         department,
+        scheduledDate: scheduledDate || existingReport.scheduledDate,
         reportType,
         audioUrl: reportType === "VOICE" ? (audioUrls[0] || null) : null,
         audioUrls: reportType === "VOICE" && audioUrls.length > 0 ? audioUrls : null,
@@ -147,6 +211,7 @@ exports.submitReport = async (user, body, files, singleFile) => {
     data: {
       managerId: user.id,
       department,
+      scheduledDate,
       reportType,
       audioUrl: audioUrls[0] || null,
       audioUrls: audioUrls.length > 0 ? audioUrls : null,
@@ -188,6 +253,175 @@ exports.getMyReports = async (user, query) => {
   return prisma.weeklyVoiceReport.findMany({
     where,
     orderBy: { createdAt: 'desc' }
+  });
+};
+
+exports.getCalendar = async (user, query = {}) => {
+  const canManageCalendar = ["ADMIN", "HR"].includes(String(user.role || "").toUpperCase())
+    || (user.roles || []).some((role) => ["ADMIN", "HR"].includes(String(role).toUpperCase()));
+  const isManager = String(user.role || "").toUpperCase() === "MANAGER"
+    || (user.roles || []).some((role) => String(role).toUpperCase() === "MANAGER");
+  if (!canManageCalendar && !isManager) {
+    throw new ApiError(403, "You are not allowed to view the weekly voice calendar.");
+  }
+
+  const from = parseCalendarDate(query.from);
+  const to = parseCalendarDate(query.to);
+  if (!from || !to || from > to) {
+    throw new ApiError(400, "Valid from and to dates are required.");
+  }
+  const toExclusive = new Date(to.getTime() + 24 * 60 * 60 * 1000);
+  const entries = await prisma.weeklyVoiceCalendarEntry.findMany({
+    where: {
+      date: { gte: from, lt: toExclusive },
+      ...(isManager && !canManageCalendar
+        ? { project: { assignments: { some: { managerId: user.id } } } }
+        : {}),
+    },
+    include: {
+      project: {
+        select: {
+          id: true,
+          projectName: true,
+          clientName: true,
+          department: { select: { id: true, name: true } },
+          assignments: {
+            select: { manager: { select: { id: true, name: true, employeeId: true } } },
+          },
+        },
+      },
+    },
+    orderBy: [{ date: "asc" }, { project: { projectName: "asc" } }],
+  });
+  if (entries.length === 0) return [];
+
+  const periodByDate = new Map(
+    entries.map((entry) => [calendarDateKey(entry.date), weeklyPeriodFromDate(entry.date)]),
+  );
+  const periods = [...new Map(
+    [...periodByDate.values()].map((period) => [`${period.year}:${period.weekNumber}`, period]),
+  ).values()];
+  const managerIds = isManager && !canManageCalendar
+    ? [user.id]
+    : [...new Set(entries.flatMap((entry) =>
+      entry.project.assignments.map((assignment) => assignment.manager.id),
+    ))];
+  const reports = managerIds.length > 0
+    ? await prisma.weeklyVoiceReport.findMany({
+      where: {
+        managerId: { in: managerIds },
+        OR: periods.map(({ year, weekNumber }) => ({ year, weekNumber })),
+      },
+      include: {
+        manager: { select: { id: true, name: true, employeeId: true } },
+      },
+      orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
+    })
+    : [];
+
+  return entries.map((entry) => {
+    const period = periodByDate.get(calendarDateKey(entry.date));
+    const projectReports = reports.flatMap((report) => {
+      if (report.year !== period.year || report.weekNumber !== period.weekNumber) return [];
+      if (!report.scheduledDate || calendarDateKey(report.scheduledDate) !== calendarDateKey(entry.date)) return [];
+      const client = parseReportClients(report.clients)
+        .find((item) => String(item.id) === String(entry.projectId));
+      if (!client) return [];
+      return [{
+        id: report.id,
+        managerId: report.managerId,
+        manager: report.manager,
+        reportType: report.reportType,
+        audioUrl: report.audioUrl,
+        audioUrls: report.audioUrls,
+        screenshots: report.screenshots,
+        status: report.status,
+        qaStatus: report.qaStatus,
+        qaFeedback: report.qaFeedback,
+        reason: client.reason || null,
+        createdAt: report.createdAt,
+        updatedAt: report.updatedAt,
+      }];
+    });
+
+    return {
+      id: entry.id,
+      date: calendarDateKey(entry.date),
+      weekNumber: period.weekNumber,
+      year: period.year,
+      projectId: entry.projectId,
+      project: entry.project,
+      reports: projectReports,
+    };
+  });
+};
+
+exports.saveCalendar = async (user, body = {}) => {
+  const canManageCalendar = ["ADMIN", "HR"].includes(String(user.role || "").toUpperCase())
+    || (user.roles || []).some((role) => ["ADMIN", "HR"].includes(String(role).toUpperCase()));
+  if (!canManageCalendar) {
+    throw new ApiError(403, "Only HR or Admin can manage the weekly voice calendar.");
+  }
+  const rawDates = Array.isArray(body.dates) ? body.dates : [body.date];
+  const projectIds = Array.isArray(body.projectIds) ? body.projectIds : [];
+  if (rawDates.length < 1 || rawDates.length > 31 || projectIds.some((id) => typeof id !== "string")) {
+    throw new ApiError(400, "Select between 1 and 31 valid dates and provide a project list.");
+  }
+  const parsedDates = rawDates.map(parseCalendarDate);
+  if (parsedDates.some((date) => !date)) {
+    throw new ApiError(400, "Select between 1 and 31 valid dates and provide a project list.");
+  }
+  const dates = [...new Map(parsedDates.map((date) => [calendarDateKey(date), date])).values()];
+  const uniqueProjectIds = [...new Set(projectIds)];
+  if (uniqueProjectIds.length > 0) {
+    const projects = await prisma.project.findMany({
+      where: {
+        id: { in: uniqueProjectIds },
+        OR: [{ isRunning: true }, { status: "ONGOING" }],
+      },
+      select: { id: true, department: { select: { name: true } } },
+    });
+    if (projects.length !== uniqueProjectIds.length) {
+      throw new ApiError(400, "One or more selected projects are not active or were not found.");
+    }
+    if (projects.some(({ department }) => !isAllowedVoiceDepartment(department?.name))) {
+      throw new ApiError(400, "Only Meta Ads/Marketing, SEO, and Social Media projects can be scheduled.");
+    }
+  }
+
+  await prisma.$transaction(async (transaction) => {
+    await transaction.weeklyVoiceCalendarEntry.deleteMany({ where: { date: { in: dates } } });
+    if (uniqueProjectIds.length > 0) {
+      await transaction.weeklyVoiceCalendarEntry.createMany({
+        data: dates.flatMap((date) => uniqueProjectIds.map((projectId) => ({
+          projectId,
+          date,
+          createdById: user.id,
+        }))),
+        skipDuplicates: true,
+      });
+    }
+  });
+  const dateKeys = dates.map(calendarDateKey).sort();
+  const entries = await exports.getCalendar(user, { from: dateKeys[0], to: dateKeys[dateKeys.length - 1] });
+  const selectedDates = new Set(dateKeys);
+  return entries.filter((entry) => selectedDates.has(entry.date));
+};
+
+exports.getUploads = async (user) => {
+  const canViewAll = ["ADMIN", "HR", "EA", "COORDINATOR"].includes(String(user.role || "").toUpperCase())
+    || (user.roles || []).some((role) => ["ADMIN", "HR", "EA", "COORDINATOR"].includes(String(role).toUpperCase()));
+  const isManager = String(user.role || "").toUpperCase() === "MANAGER"
+    || (user.roles || []).some((role) => String(role).toUpperCase() === "MANAGER");
+  if (!canViewAll && !isManager) {
+    throw new ApiError(403, "You are not allowed to view weekly voice report uploads.");
+  }
+  return prisma.weeklyVoiceReport.findMany({
+    where: canViewAll ? {} : { managerId: user.id },
+    include: {
+      manager: { select: { id: true, name: true, employeeId: true } },
+    },
+    orderBy: [{ year: "desc" }, { weekNumber: "desc" }, { updatedAt: "desc" }],
   });
 };
 

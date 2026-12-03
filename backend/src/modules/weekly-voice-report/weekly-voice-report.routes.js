@@ -26,6 +26,9 @@ router.get("/my-reports", auth, role("MANAGER"), controller.getMyReports);
 
 // Admin / EA / HR / QA routes
 router.get("/", auth, role("ADMIN", "EA", "HR", "QA", "COORDINATOR"), controller.getAllReports);
+router.get("/calendar", auth, role("ADMIN", "HR", "MANAGER"), controller.getCalendar);
+router.put("/calendar", auth, role("ADMIN", "HR"), controller.saveCalendar);
+router.get("/uploads", auth, role("ADMIN", "HR", "EA", "COORDINATOR", "MANAGER"), controller.getUploads);
 
 // QA Meta Ads Tracking and Review routes
 router.get("/qa/meta-ads-tracking", auth, role("QA", "ADMIN", "EA", "HR", "COORDINATOR"), controller.getQAMetaAdsTracking);

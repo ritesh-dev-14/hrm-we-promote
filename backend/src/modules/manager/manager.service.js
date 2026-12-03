@@ -170,7 +170,7 @@ exports.getManagerLogoutStatus = async (user) => {
     eaAssignments,
     eaCoordinatorAssignments,
     projectAssignments,
-    activeProjectAssignments,
+    weeklyVoiceCalendarEntries,
     submittedReports,
     uploadsSheets,
   ] = await Promise.all([
@@ -256,15 +256,15 @@ exports.getManagerLogoutStatus = async (user) => {
         },
       },
     }),
-    prisma.projectAssignment.findMany({
+    prisma.weeklyVoiceCalendarEntry.findMany({
       where: {
-        managerId: user.id,
-        project: {
-          OR: [{ isRunning: true }, { status: "ONGOING" }],
-        },
+        date: new Date(Date.UTC(start.getFullYear(), start.getMonth(), start.getDate())),
+        project: { assignments: { some: { managerId: user.id } } },
       },
       select: {
+        id: true,
         projectId: true,
+        date: true,
         project: {
           select: {
             projectName: true,
@@ -279,6 +279,7 @@ exports.getManagerLogoutStatus = async (user) => {
         managerId: user.id,
         weekNumber,
         year,
+        scheduledDate: new Date(Date.UTC(start.getFullYear(), start.getMonth(), start.getDate())),
         qaStatus: { not: "REJECTED" },
       },
       select: { clients: true },
@@ -366,19 +367,21 @@ exports.getManagerLogoutStatus = async (user) => {
     return "Marketing";
   };
 
-  const pendingWeeklyVoiceReports = activeProjectAssignments
-    .filter(pa => !submittedClientIds.has(String(pa.projectId)))
-    .map(pa => ({
-      projectId: pa.projectId,
-      projectName: pa.project.projectName || pa.project.clientName,
-      clientName: pa.project.clientName,
-      department: normalizeDept(pa.project.department?.name),
-      departmentName: pa.project.department?.name || "Marketing",
+  const pendingWeeklyVoiceReports = weeklyVoiceCalendarEntries
+    .filter((entry) => !submittedClientIds.has(String(entry.projectId)))
+    .map((entry) => ({
+      id: entry.id,
+      calendarEntryId: entry.id,
+      projectId: entry.projectId,
+      projectName: entry.project.projectName || entry.project.clientName,
+      clientName: entry.project.clientName,
+      department: normalizeDept(entry.project.department?.name),
+      departmentName: entry.project.department?.name || "Marketing",
       weekNumber,
       year,
       status: "PENDING",
-      workDate: now.toISOString(),
-      date: now.toISOString().slice(0, 10),
+      workDate: entry.date,
+      date: entry.date.toISOString().slice(0, 10),
     }));
 
   // ─── 4. Content Calendar Uploads (Pending Uploads for Today) ─────────────
