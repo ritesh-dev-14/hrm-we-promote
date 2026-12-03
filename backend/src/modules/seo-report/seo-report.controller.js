@@ -52,9 +52,45 @@ exports.getSeoReports = async (req, res, next) => {
   }
 };
 
+exports.getSeoUploads = async (req, res, next) => {
+  try {
+    const data = await service.getSeoUploads(req.user);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+};
+
 exports.getSubmittedProjectIds = async (req, res, next) => {
   try {
     const data = await service.getSubmittedProjectIds(req.user, req.query);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.getSeoCalendar = async (req, res, next) => {
+  try {
+    const data = await service.getSeoCalendar(req.user, req.query);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.saveSeoCalendar = async (req, res, next) => {
+  try {
+    const data = await service.saveSeoCalendar(req.user, req.body);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.deleteSeoCalendarEntry = async (req, res, next) => {
+  try {
+    const data = await service.deleteSeoCalendarEntry(req.user, req.params.entryId);
     res.json({ success: true, data });
   } catch (err) {
     next(err);

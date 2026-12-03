@@ -584,6 +584,7 @@ model Project {
   status                     ProjectStatus               @default(ONGOING)
   dailyReports               ProjectDailyReport[]
   seoReports                 SeoReport[]
+  seoCalendarEntries         SeoCalendarEntry[]
   seoUnableSubmissions       SeoUnableSubmission[]
   marketingReports           MarketingReport[]
   marketingMonthlyReportRows MarketingMonthlyReportRow[]
@@ -764,6 +765,20 @@ model SeoReport {
   @@index([projectId])
   @@index([managerId])
   @@index([checkDate])
+}
+
+model SeoCalendarEntry {
+  id          String   @id @default(uuid())
+  projectId   String
+  date        DateTime @db.Date
+  createdById String
+  createdAt   DateTime @default(now())
+
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdBy User    @relation("CreatedSeoCalendarEntries", fields: [createdById], references: [id])
+
+  @@unique([projectId, date])
+  @@index([date])
 }
 
 model SeoUnableSubmission {
@@ -1170,6 +1185,7 @@ model User {
   createdProjectMonthlySheets ProjectMonthlySheet[]          @relation("CreatedProjectMonthlySheets")
   createdProjectPendingItems  ProjectPendingItem[]           @relation("CreatedProjectPendingItems")
   submittedPendingItemFollowUps ProjectPendingItemFollowUp[] @relation("SubmittedProjectPendingItemFollowUps")
+  createdSeoCalendarEntries   SeoCalendarEntry[]             @relation("CreatedSeoCalendarEntries")
   createdShootWorkspaces      ShootWorkspace[]               @relation("UserCreatedShootWorkspaces")
   createdShootTasks           ShootTask[]                    @relation("UserCreatedShootTasks")
   shootTaskAssignments        ShootTaskAssignment[]          @relation("UserShootTaskAssignments")

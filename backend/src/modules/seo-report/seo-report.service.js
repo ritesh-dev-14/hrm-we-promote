@@ -7,6 +7,49 @@ const SEO_DEPARTMENTS = ["SEO", "SEO Department", "Seo Department"];
 const hasRole = (user, role) =>
   (user.roles?.length ? user.roles : [user.role])
     .some((userRole) => String(userRole).toUpperCase() === role);
+const SEO_CALENDAR_PROJECT_INCLUDE = {
+  project: {
+    select: {
+      id: true,
+      projectName: true,
+      clientName: true,
+      assignments: {
+        select: {
+          manager: { select: { id: true, name: true, employeeId: true } },
+        },
+      },
+    },
+  },
+};
+
+const parseCalendarDate = (value) => {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return null;
+  }
+  const date = new Date(`${value}T00:00:00.000Z`);
+  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
+    return null;
+  }
+  return date;
+};
+
+const calendarDateKey = (date) => new Date(date).toISOString().slice(0, 10);
+const normalizeCalendarDate = (date) =>
+  new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+
+const requireScheduledSeoReport = async (projectId, reportDate) => {
+  const scheduledEntry = await prisma.seoCalendarEntry.findUnique({
+    where: {
+      projectId_date: {
+        projectId,
+        date: normalizeCalendarDate(reportDate),
+      },
+    },
+  });
+  if (!scheduledEntry) {
+    throw new ApiError(400, "This project is not scheduled for an SEO report on that date.");
+  }
+};
 
 const formatReport = (report) => ({
   id: report.id,
@@ -34,6 +77,7 @@ const formatReport = (report) => ({
     ? {
         id: report.project.id,
         projectName: report.project.projectName,
+      clientName: report.project.clientName || null,
         department: report.project.department || null,
       }
     : null,
@@ -67,6 +111,14 @@ exports.createSeoReport = async (user, body, file) => {
     throw new ApiError(400, {
       code: ERRORS.VALIDATION.INVALID_INPUT.code,
       message: "projectId, keywords, rankingNo, checkDate, and sheetUrl are required.",
+    });
+  }
+
+  const checkDate = new Date(body.checkDate);
+  if (Number.isNaN(checkDate.getTime())) {
+    throw new ApiError(400, {
+      code: ERRORS.VALIDATION.INVALID_INPUT.code,
+      message: "A valid check date is required.",
     });
   }
 
@@ -133,6 +185,8 @@ exports.createSeoReport = async (user, body, file) => {
     });
   }
 
+  await requireScheduledSeoReport(project.id, checkDate);
+
   // Parse keywords (could be JSON string or array)
   let keywords = body.keywords;
   if (typeof keywords === "string") {
@@ -173,7 +227,7 @@ exports.createSeoReport = async (user, body, file) => {
       clientContactNumber: body.clientContactNumber || null,
       keywords,
       rankingNo,
-      checkDate: new Date(body.checkDate),
+      checkDate,
       sheetUrl: sheetUrl.toString(),
       screenshotUrl,
       screenshotPublicId,
@@ -229,6 +283,7 @@ exports.createUnableSubmission = async (user, body, file) => {
   if (!project.assignments.some((assignment) => assignment.managerId === user.id)) {
     throw new ApiError(403, ERRORS.AUTH.ACCESS_DENIED);
   }
+  await requireScheduledSeoReport(project.id, date);
 
   const nextDate = new Date(date.getTime() + 24 * 60 * 60 * 1000);
   const existingReport = await prisma.seoReport.findFirst({
@@ -392,6 +447,9 @@ exports.updateSeoReport = async (user, reportId, body, file) => {
       message: "A valid check date is required.",
     });
   }
+  if (calendarDateKey(checkDate) !== calendarDateKey(existingReport.checkDate)) {
+    await requireScheduledSeoReport(existingReport.projectId, checkDate);
+  }
 
   if (typeof body.sheetUrl !== "string") {
     throw new ApiError(400, {
@@ -515,6 +573,38 @@ exports.getSeoReports = async (user, projectId) => {
   return reports.map(formatReport);
 };
 
+exports.getSeoUploads = async (user) => {
+  const canViewAllReports = ["ADMIN", "HR", "EA", "COORDINATOR"].some((role) =>
+    hasRole(user, role),
+  );
+  const isManager = hasRole(user, "MANAGER");
+  if (!canViewAllReports && !isManager) {
+    throw new ApiError(403, ERRORS.AUTH.ACCESS_DENIED);
+  }
+
+  const reports = await prisma.seoReport.findMany({
+    where: isManager && !canViewAllReports
+      ? { project: { assignments: { some: { managerId: user.id } } } }
+      : {},
+    orderBy: [{ checkDate: "desc" }, { createdAt: "desc" }],
+    include: {
+      manager: {
+        select: { id: true, name: true, employeeId: true, role: true },
+      },
+      project: {
+        select: {
+          id: true,
+          projectName: true,
+          clientName: true,
+          department: { select: { id: true, name: true } },
+        },
+      },
+    },
+  });
+
+  return reports.map(formatReport);
+};
+
 exports.getSubmittedProjectIds = async (user, query = {}) => {
   if (!["ADMIN", "HR"].includes(user.role)) {
     throw new ApiError(403, ERRORS.AUTH.ACCESS_DENIED);
@@ -536,6 +626,167 @@ exports.getSubmittedProjectIds = async (user, query = {}) => {
   });
 
   return submittedProjects.map(({ projectId }) => projectId);
+};
+
+exports.getSeoCalendar = async (user, query = {}) => {
+  const canViewAll = hasRole(user, "ADMIN") || hasRole(user, "HR");
+  const isManager = hasRole(user, "MANAGER");
+  if (!canViewAll && !isManager) {
+    throw new ApiError(403, ERRORS.AUTH.ACCESS_DENIED);
+  }
+
+  const from = parseCalendarDate(query.from);
+  const to = parseCalendarDate(query.to);
+  if (!from || !to || from > to) {
+    throw new ApiError(400, "Valid from and to dates are required.");
+  }
+  const toExclusive = new Date(to.getTime() + 24 * 60 * 60 * 1000);
+  const entries = await prisma.seoCalendarEntry.findMany({
+    where: {
+      date: { gte: from, lt: toExclusive },
+      ...(isManager && !canViewAll
+        ? { project: { assignments: { some: { managerId: user.id } } } }
+        : {}),
+    },
+    include: SEO_CALENDAR_PROJECT_INCLUDE,
+    orderBy: [{ date: "asc" }, { project: { projectName: "asc" } }],
+  });
+
+  if (entries.length === 0) return [];
+
+  const reports = await prisma.seoReport.findMany({
+    where: {
+      projectId: { in: [...new Set(entries.map((entry) => entry.projectId))] },
+      checkDate: { gte: from, lt: toExclusive },
+    },
+    include: {
+      manager: {
+        select: { id: true, name: true, employeeId: true, role: true },
+      },
+      project: {
+        select: {
+          id: true,
+          projectName: true,
+          department: { select: { id: true, name: true } },
+        },
+      },
+    },
+    orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
+  });
+  const unableSubmissions = await prisma.seoUnableSubmission.findMany({
+    where: {
+      projectId: { in: [...new Set(entries.map((entry) => entry.projectId))] },
+      reportDate: { gte: from, lt: toExclusive },
+    },
+    include: {
+      manager: { select: { id: true, name: true, employeeId: true, role: true } },
+    },
+    orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
+  });
+  const reportsByDateAndProject = new Map();
+  for (const report of reports) {
+    const key = `${calendarDateKey(report.checkDate)}:${report.projectId}`;
+    if (!reportsByDateAndProject.has(key)) {
+      reportsByDateAndProject.set(key, formatReport(report));
+    }
+  }
+  const unableByDateAndProject = new Map();
+  for (const submission of unableSubmissions) {
+    const key = `${calendarDateKey(submission.reportDate)}:${submission.projectId}`;
+    if (!unableByDateAndProject.has(key)) {
+      unableByDateAndProject.set(key, {
+        id: submission.id,
+        reason: submission.reason,
+        screenshotUrl: submission.screenshotUrl,
+        manager: submission.manager,
+      });
+    }
+  }
+
+  return entries.map((entry) => ({
+    id: entry.id,
+    date: calendarDateKey(entry.date),
+    projectId: entry.projectId,
+    project: entry.project,
+    report: reportsByDateAndProject.get(`${calendarDateKey(entry.date)}:${entry.projectId}`) || null,
+    unableSubmission: unableByDateAndProject.get(`${calendarDateKey(entry.date)}:${entry.projectId}`) || null,
+  }));
+};
+
+exports.saveSeoCalendar = async (user, body = {}) => {
+  if (!hasRole(user, "ADMIN") && !hasRole(user, "HR")) {
+    throw new ApiError(403, ERRORS.AUTH.ACCESS_DENIED);
+  }
+
+  const rawDates = body.dates ?? [body.date];
+  const projectIds = body.projectIds;
+  if (
+    !Array.isArray(rawDates) ||
+    rawDates.length === 0 ||
+    rawDates.length > 31 ||
+    !Array.isArray(projectIds) ||
+    projectIds.some((id) => typeof id !== "string" || !id)
+  ) {
+    throw new ApiError(400, "Select between 1 and 31 valid dates and provide a project ID list.");
+  }
+  const parsedDates = rawDates.map(parseCalendarDate);
+  if (parsedDates.some((date) => !date)) {
+    throw new ApiError(400, "Select between 1 and 31 valid dates and provide a project ID list.");
+  }
+  const dates = [...new Map(parsedDates.map((date) => [calendarDateKey(date), date])).values()];
+  const uniqueProjectIds = [...new Set(projectIds)];
+
+  if (uniqueProjectIds.length > 0) {
+    const projects = await prisma.project.findMany({
+      where: { id: { in: uniqueProjectIds } },
+      select: { id: true, department: { select: { name: true } } },
+    });
+    if (projects.length !== uniqueProjectIds.length) {
+      throw new ApiError(404, "One or more selected projects were not found.");
+    }
+    if (projects.some(({ department }) => !department?.name?.toLowerCase().includes("seo"))) {
+      throw new ApiError(400, "SEO calendar entries can only be created for SEO projects.");
+    }
+  }
+
+  await prisma.$transaction(async (transaction) => {
+    await transaction.seoCalendarEntry.deleteMany({
+      where: {
+        date: { in: dates },
+        ...(uniqueProjectIds.length > 0 ? { projectId: { notIn: uniqueProjectIds } } : {}),
+      },
+    });
+    if (uniqueProjectIds.length > 0) {
+      await transaction.seoCalendarEntry.createMany({
+        data: dates.flatMap((date) => uniqueProjectIds.map((projectId) => ({
+          projectId,
+          date,
+          createdById: user.id,
+        }))),
+        skipDuplicates: true,
+      });
+    }
+  });
+
+  const dateKeys = dates.map(calendarDateKey).sort();
+  const entries = await exports.getSeoCalendar(user, {
+    from: dateKeys[0],
+    to: dateKeys[dateKeys.length - 1],
+  });
+  const selectedDateKeys = new Set(dateKeys);
+  return entries.filter((entry) => selectedDateKeys.has(entry.date));
+};
+
+exports.deleteSeoCalendarEntry = async (user, entryId) => {
+  if (!hasRole(user, "ADMIN") && !hasRole(user, "HR")) {
+    throw new ApiError(403, ERRORS.AUTH.ACCESS_DENIED);
+  }
+  const entry = await prisma.seoCalendarEntry.findUnique({ where: { id: entryId } });
+  if (!entry) {
+    throw new ApiError(404, "SEO calendar entry not found.");
+  }
+  await prisma.seoCalendarEntry.delete({ where: { id: entryId } });
+  return { id: entryId, deleted: true };
 };
 
 exports.getSeoReportById = async (user, reportId) => {

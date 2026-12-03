@@ -36,6 +36,9 @@ router.patch(
 );
 
 router.get("/submitted-projects", auth, role("ADMIN", "HR"), controller.getSubmittedProjectIds);
+router.get("/calendar", auth, role("ADMIN", "HR", "MANAGER"), controller.getSeoCalendar);
+router.get("/uploads", auth, role("ADMIN", "HR", "EA", "COORDINATOR", "MANAGER"), controller.getSeoUploads);
+router.put("/calendar", auth, role("ADMIN", "HR"), controller.saveSeoCalendar);
 router.get(
   "/unable-to-submit",
   auth,
@@ -50,6 +53,7 @@ router.get("/", auth, role("ADMIN", "HR", "EA", "COORDINATOR", "MANAGER"), contr
 router.get("/:id", auth, role("ADMIN", "HR", "EA", "COORDINATOR", "MANAGER"), controller.getSeoReportById);
 
 // Delete SEO report (admin/hr/ea only)
+router.delete("/calendar/:entryId", auth, role("ADMIN", "HR"), controller.deleteSeoCalendarEntry);
 router.delete("/:id", auth, role("ADMIN", "HR", "EA"), controller.deleteSeoReport);
 
 module.exports = router;
