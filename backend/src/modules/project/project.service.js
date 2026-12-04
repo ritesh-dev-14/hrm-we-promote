@@ -1220,6 +1220,8 @@ exports.updateProject = async (user, projectId, body) => {
   if (body.projectName !== undefined) data.projectName = body.projectName;
   if (body.description !== undefined)
     data.description = body.description || null;
+  if (body.clientPriority !== undefined)
+    data.clientPriority = body.clientPriority || null;
   if (body.departmentId !== undefined) data.departmentId = body.departmentId;
   if (body.startDate !== undefined) data.startDate = new Date(body.startDate);
   if (body.endDate !== undefined) data.endDate = new Date(body.endDate);
