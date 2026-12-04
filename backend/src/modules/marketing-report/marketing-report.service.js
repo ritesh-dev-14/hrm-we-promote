@@ -3,6 +3,10 @@ const ApiError = require("../../utils/ApiError");
 const ERRORS = require("../../utils/errors");
 const cloudinary = require("../../utils/cloudinary");
 
+const hasRole = (user, role) =>
+  (user.roles?.length ? user.roles : [user.role])
+    .some((userRole) => String(userRole).toUpperCase() === role);
+
 const getDateKeyInIST = (date) => {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Kolkata",
@@ -27,6 +31,31 @@ const getDateRangeInIST = (dateValue) => {
 
   const start = new Date(utcDayStart - 330 * 60 * 1000);
   return { gte: start, lt: new Date(start.getTime() + 24 * 60 * 60 * 1000) };
+};
+
+const parseCalendarDate = (value) => {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
+    ? date
+    : null;
+};
+
+const calendarDateKey = (date) => new Date(date).toISOString().slice(0, 10);
+const isMetaAdsDepartment = (name) => /marketing|meta/i.test(String(name || ""));
+
+const requireScheduledMetaAdsReport = async (projectId, date) => {
+  const entry = await prisma.metaAdsCalendarEntry.findUnique({
+    where: {
+      projectId_date: {
+        projectId,
+        date,
+      },
+    },
+  });
+  if (!entry) {
+    throw new ApiError(400, "This project is not scheduled for a Meta Ads report on that date.");
+  }
 };
 
 const getVideoLinks = (body) => {
@@ -85,6 +114,7 @@ const formatReport = (report) => ({
     ? {
         id: report.project.id,
         projectName: report.project.projectName,
+        clientName: report.project.clientName || null,
         department: report.project.department || null,
       }
     : null,
@@ -104,6 +134,7 @@ const reportInclude = {
     select: {
       id: true,
       projectName: true,
+      clientName: true,
       department: { select: { id: true, name: true } },
     },
   },
@@ -136,19 +167,19 @@ exports.createMarketingReport = async (user, body, file) => {
   if (unableToSubmitReason && hasRunningReportField) {
     throw new ApiError(400, "Do not submit running-report fields with an unable-to-submit reason.");
   }
-  if (unableToSubmitReason && !file) {
-    throw new ApiError(400, "Upload a screenshot with the unable-to-submit reason.");
-  }
   if (file && !file.mimetype?.startsWith("image/")) {
     throw new ApiError(400, "The evidence file must be an image.");
-  }
-  if (unableToSubmitReason && !body.campaignId) {
-    throw new ApiError(400, "Select a campaign before submitting an unable-to-submit reason.");
   }
   if (unableToSubmitReason && (!body.date || Number.isNaN(new Date(body.date).getTime()))) {
     throw new ApiError(400, "A valid report date is required.");
   }
-  const unableReportDateRange = unableToSubmitReason ? getDateRangeInIST(body.date) : null;
+  const submittedDate = body.date ? new Date(body.date) : new Date();
+  if (Number.isNaN(submittedDate.getTime())) {
+    throw new ApiError(400, "A valid report date is required.");
+  }
+  const reportDateKey = getDateKeyInIST(submittedDate);
+  const calendarDate = parseCalendarDate(reportDateKey);
+  const reportDateRange = getDateRangeInIST(reportDateKey);
   if (body.isAdRunning === false && !body.reasonNotRunning?.trim()) {
     throw new ApiError(400, "Provide a reason when the project is not running.");
   }
@@ -157,7 +188,14 @@ exports.createMarketingReport = async (user, body, file) => {
   const campaign = body.campaignId
     ? await prisma.campaign.findUnique({
         where: { id: body.campaignId },
-        include: { project: { include: { assignments: true } } },
+          include: {
+            project: {
+              include: {
+                assignments: true,
+                department: { select: { name: true } },
+              },
+            },
+          },
       })
     : null;
   if (body.campaignId && !campaign) {
@@ -174,7 +212,10 @@ exports.createMarketingReport = async (user, body, file) => {
   }
   const project = campaign?.project || await prisma.project.findUnique({
     where: { id: body.projectId },
-    include: { assignments: true },
+    include: {
+      assignments: true,
+      department: { select: { name: true } },
+    },
   });
 
   if (!project) {
@@ -192,12 +233,16 @@ exports.createMarketingReport = async (user, body, file) => {
     });
   }
 
+  if (isMetaAdsDepartment(project.department?.name)) {
+    await requireScheduledMetaAdsReport(project.id, calendarDate);
+  }
+
   if (unableToSubmitReason) {
     const existingReport = await prisma.marketingReport.findFirst({
       where: {
-        campaignId: body.campaignId,
+        projectId: project.id,
         managerId: user.id,
-        date: unableReportDateRange,
+        date: reportDateRange,
       },
     });
     if (existingReport) {
@@ -207,7 +252,7 @@ exports.createMarketingReport = async (user, body, file) => {
 
   let unableToSubmitScreenshotUrl = null;
   let unableToSubmitScreenshotPublicId = null;
-  if (unableToSubmitReason) {
+  if (unableToSubmitReason && file) {
     try {
       const upload = await cloudinary.uploadBuffer(file.buffer, {
         folder: "marketing-reports/unable-to-submit",
@@ -260,7 +305,7 @@ exports.createMarketingReport = async (user, body, file) => {
       leadSentToClient,
       startDate: body.startDate ? new Date(body.startDate) : null,
       campaignStartDate: body.campaignStartDate ? new Date(body.campaignStartDate) : null,
-      date: body.date ? new Date(body.date) : new Date(),
+      date: submittedDate,
     },
     include: reportInclude,
   });
@@ -299,6 +344,172 @@ exports.getMarketingReports = async (user, projectId) => {
   const reports = await prisma.marketingReport.findMany({
     where: { projectId },
     orderBy: { date: "desc" },
+    include: reportInclude,
+  });
+
+  return reports.map(formatReport);
+};
+
+exports.getMetaAdsCalendar = async (user, query = {}) => {
+  const canViewAll = hasRole(user, "ADMIN") || hasRole(user, "HR");
+  const isManager = hasRole(user, "MANAGER");
+  if (!canViewAll && !isManager) {
+    throw new ApiError(403, ERRORS.AUTH.ACCESS_DENIED);
+  }
+
+  const from = parseCalendarDate(query.from);
+  const to = parseCalendarDate(query.to);
+  if (!from || !to || from > to) {
+    throw new ApiError(400, "Valid from and to dates are required.");
+  }
+
+  const toExclusive = new Date(to.getTime() + 24 * 60 * 60 * 1000);
+  const entries = await prisma.metaAdsCalendarEntry.findMany({
+    where: {
+      date: { gte: from, lt: toExclusive },
+      ...(isManager && !canViewAll
+        ? { project: { assignments: { some: { managerId: user.id } } } }
+        : {}),
+    },
+    include: {
+      project: {
+        select: {
+          id: true,
+          projectName: true,
+          clientName: true,
+          department: { select: { id: true, name: true } },
+          assignments: {
+            select: {
+              manager: { select: { id: true, name: true, employeeId: true } },
+            },
+          },
+        },
+      },
+    },
+    orderBy: [{ date: "asc" }, { project: { projectName: "asc" } }],
+  });
+  if (entries.length === 0) return [];
+
+  const projectIds = [...new Set(entries.map((entry) => entry.projectId))];
+  const reportRanges = {
+    gte: getDateRangeInIST(query.from).gte,
+    lt: getDateRangeInIST(query.to).lt,
+  };
+  const reports = await prisma.marketingReport.findMany({
+    where: {
+      projectId: { in: projectIds },
+      date: reportRanges,
+      ...(isManager && !canViewAll ? { managerId: user.id } : {}),
+    },
+    include: reportInclude,
+    orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
+  });
+  const reportsByDateAndProject = new Map();
+  for (const report of reports) {
+    const key = `${getDateKeyInIST(report.date)}:${report.projectId}`;
+    if (!reportsByDateAndProject.has(key)) {
+      reportsByDateAndProject.set(key, formatReport(report));
+    }
+  }
+
+  return entries.map((entry) => ({
+    id: entry.id,
+    date: calendarDateKey(entry.date),
+    projectId: entry.projectId,
+    project: entry.project,
+    report: reportsByDateAndProject.get(`${calendarDateKey(entry.date)}:${entry.projectId}`) || null,
+  }));
+};
+
+exports.saveMetaAdsCalendar = async (user, body = {}) => {
+  if (!hasRole(user, "ADMIN") && !hasRole(user, "HR")) {
+    throw new ApiError(403, ERRORS.AUTH.ACCESS_DENIED);
+  }
+
+  const rawDates = body.dates ?? [body.date];
+  const projectIds = body.projectIds;
+  if (
+    !Array.isArray(rawDates) ||
+    rawDates.length === 0 ||
+    rawDates.length > 31 ||
+    !Array.isArray(projectIds) ||
+    projectIds.some((id) => typeof id !== "string" || !id)
+  ) {
+    throw new ApiError(400, "Select between 1 and 31 valid dates and provide a project ID list.");
+  }
+  const parsedDates = rawDates.map(parseCalendarDate);
+  if (parsedDates.some((date) => !date)) {
+    throw new ApiError(400, "Select between 1 and 31 valid dates and provide a project ID list.");
+  }
+  const dates = [...new Map(parsedDates.map((date) => [calendarDateKey(date), date])).values()];
+  const uniqueProjectIds = [...new Set(projectIds)];
+
+  if (uniqueProjectIds.length > 0) {
+    const projects = await prisma.project.findMany({
+      where: {
+        id: { in: uniqueProjectIds },
+        OR: [
+          { department: { name: { contains: "marketing", mode: "insensitive" } } },
+          { department: { name: { contains: "meta", mode: "insensitive" } } },
+        ],
+      },
+      select: { id: true },
+    });
+    if (projects.length !== uniqueProjectIds.length) {
+      throw new ApiError(400, "Meta Ads calendar entries can only be created for Meta Ads projects.");
+    }
+  }
+
+  await prisma.$transaction(async (transaction) => {
+    await transaction.metaAdsCalendarEntry.deleteMany({
+      where: {
+        date: { in: dates },
+        ...(uniqueProjectIds.length > 0 ? { projectId: { notIn: uniqueProjectIds } } : {}),
+      },
+    });
+    if (uniqueProjectIds.length > 0) {
+      await transaction.metaAdsCalendarEntry.createMany({
+        data: dates.flatMap((date) => uniqueProjectIds.map((projectId) => ({
+          projectId,
+          date,
+          createdById: user.id,
+        }))),
+        skipDuplicates: true,
+      });
+    }
+  });
+
+  const dateKeys = dates.map(calendarDateKey).sort();
+  const entries = await exports.getMetaAdsCalendar(user, {
+    from: dateKeys[0],
+    to: dateKeys[dateKeys.length - 1],
+  });
+  const selectedDateKeys = new Set(dateKeys);
+  return entries.filter((entry) => selectedDateKeys.has(entry.date));
+};
+
+exports.getMetaAdsReportUploads = async (user) => {
+  const canViewAllReports = ["ADMIN", "HR", "EA", "COORDINATOR"].some((role) =>
+    hasRole(user, role),
+  );
+  const isManager = hasRole(user, "MANAGER");
+  if (!canViewAllReports && !isManager) {
+    throw new ApiError(403, ERRORS.AUTH.ACCESS_DENIED);
+  }
+
+  const reports = await prisma.marketingReport.findMany({
+    where: {
+      project: {
+        ...(isManager && !canViewAllReports
+          ? { assignments: { some: { managerId: user.id } } }
+          : {}),
+        OR: [
+          { department: { name: { contains: "marketing", mode: "insensitive" } } },
+          { department: { name: { contains: "meta", mode: "insensitive" } } },
+        ],
+      },
+    },
+    orderBy: [{ date: "desc" }, { createdAt: "desc" }],
     include: reportInclude,
   });
 
@@ -457,7 +668,14 @@ exports.updateMarketingReport = async (user, reportId, body) => {
     });
   }
 
-  const existing = await prisma.marketingReport.findUnique({ where: { id: reportId } });
+  const existing = await prisma.marketingReport.findUnique({
+    where: { id: reportId },
+    include: {
+      project: {
+        select: { department: { select: { name: true } } },
+      },
+    },
+  });
   if (!existing) {
     throw new ApiError(404, {
       code: ERRORS.VALIDATION.INVALID_INPUT.code,
@@ -474,6 +692,15 @@ exports.updateMarketingReport = async (user, reportId, body) => {
       code: ERRORS.AUTH.ACCESS_DENIED.code,
       message: "You can only update your own marketing reports.",
     });
+  }
+
+  if (isMetaAdsDepartment(existing.project?.department?.name)) {
+    const reportDate = body.date ? new Date(body.date) : existing.date;
+    if (Number.isNaN(reportDate.getTime())) {
+      throw new ApiError(400, "A valid report date is required.");
+    }
+    const scheduledDate = parseCalendarDate(getDateKeyInIST(reportDate));
+    await requireScheduledMetaAdsReport(existing.projectId, scheduledDate);
   }
 
   // Build update payload — only update fields that were explicitly provided

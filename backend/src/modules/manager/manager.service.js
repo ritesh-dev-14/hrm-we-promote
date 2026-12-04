@@ -138,13 +138,8 @@ exports.getShootAssignees = async () => {
 // 🔒 MANAGER LOGOUT STATUS
 // Checks if the manager can log out:
 //   1. No pending EA-assigned tasks for today
-//   2. All running Marketing Dept projects have today's report submitted
+//   2. All Meta Ads projects scheduled for today have submitted a report
 //
-const MARKETING_DEPARTMENTS = [
-  "Marketing",
-  "Marketing Department",
-];
-
 const getDayBounds = (date = new Date()) => {
   const start = new Date(date);
   start.setHours(0, 0, 0, 0);
@@ -153,8 +148,28 @@ const getDayBounds = (date = new Date()) => {
   return { start, end };
 };
 
+const getDateKeyInIST = (date = new Date()) => {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  return `${values.year}-${values.month}-${values.day}`;
+};
+
+const getDateRangeInIST = (dateKey) => {
+  const [year, month, day] = dateKey.split("-").map(Number);
+  const start = new Date(Date.UTC(year, month - 1, day) - 330 * 60 * 1000);
+  return { gte: start, lt: new Date(start.getTime() + 24 * 60 * 60 * 1000) };
+};
+
 exports.getManagerLogoutStatus = async (user) => {
   const { start, end } = getDayBounds();
+  const metaAdsDateKey = getDateKeyInIST();
+  const metaAdsCalendarDate = new Date(`${metaAdsDateKey}T00:00:00.000Z`);
+  const metaAdsReportDateRange = getDateRangeInIST(metaAdsDateKey);
   const DONE_STATUSES = ["VERIFIED", "COMPLETED"];
   const getWeekNumber = (date = new Date()) => {
     const startOfYear = new Date(date.getFullYear(), 0, 1);
@@ -169,7 +184,7 @@ exports.getManagerLogoutStatus = async (user) => {
   const [
     eaAssignments,
     eaCoordinatorAssignments,
-    projectAssignments,
+    metaAdsCalendarEntries,
     weeklyVoiceCalendarEntries,
     submittedReports,
     uploadsSheets,
@@ -221,36 +236,40 @@ exports.getManagerLogoutStatus = async (user) => {
         },
       },
     }),
-    prisma.projectAssignment.findMany({
+    prisma.metaAdsCalendarEntry.findMany({
       where: {
-        managerId: user.id,
-        project: {
-          department: {
-            name: { in: MARKETING_DEPARTMENTS },
-          },
-        },
+        date: metaAdsCalendarDate,
+        project: { assignments: { some: { managerId: user.id } } },
       },
       select: {
+        id: true,
+        projectId: true,
+        date: true,
         project: {
           select: {
             id: true,
             projectName: true,
             clientName: true,
-            isRunning: true,
             department: {
               select: { id: true, name: true },
             },
             marketingReports: {
               where: {
                 managerId: user.id,
-                date: { gte: start, lt: end },
+                date: metaAdsReportDateRange,
               },
+              orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
+              take: 1,
               select: {
                 id: true,
                 date: true,
                 approvalStatus: true,
                 unableToSubmitReason: true,
               },
+            },
+            assignments: {
+              where: { managerId: user.id },
+              select: { managerId: true },
             },
           },
         },
@@ -331,20 +350,25 @@ exports.getManagerLogoutStatus = async (user) => {
     .filter((a) => !DONE_STATUSES.includes(a.status))
     .sort((a, b) => new Date(a.workDate) - new Date(b.workDate));
 
-  const pendingMarketingReports = projectAssignments
-    .filter((pa) => {
-      const report = pa.project.marketingReports[0];
+  const pendingMarketingReports = metaAdsCalendarEntries
+    .filter((entry) => {
+      const report = entry.project.marketingReports[0];
       return !report || report.approvalStatus === "REJECTED";
     })
-    .map((pa) => ({
-      projectId: pa.project.id,
-      projectName: pa.project.projectName,
-      clientName: pa.project.clientName,
-      department: pa.project.department?.name,
-      isRunning: pa.project.isRunning,
-      reportId: pa.project.marketingReports[0]?.id || null,
-      reportStatus: pa.project.marketingReports[0]?.approvalStatus || "NOT_SUBMITTED",
-      unableToSubmitReason: pa.project.marketingReports[0]?.unableToSubmitReason || null,
+    .map((entry) => ({
+      id: entry.id,
+      calendarEntryId: entry.id,
+      projectId: entry.projectId,
+      projectName: entry.project.projectName,
+      clientName: entry.project.clientName,
+      department: "Meta Ads",
+      departmentName: entry.project.department?.name || "Marketing",
+      date: entry.date.toISOString().slice(0, 10),
+      workDate: entry.date,
+      status: "PENDING",
+      reportId: entry.project.marketingReports[0]?.id || null,
+      reportStatus: entry.project.marketingReports[0]?.approvalStatus || "NOT_SUBMITTED",
+      unableToSubmitReason: entry.project.marketingReports[0]?.unableToSubmitReason || null,
     }));
 
   const submittedClientIds = new Set();

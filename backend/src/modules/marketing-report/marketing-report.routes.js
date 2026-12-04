@@ -17,6 +17,9 @@ router.post("/", auth, role("MANAGER"), upload.single("screenshot"), controller.
 router.get("/submitted-projects", auth, role("ADMIN", "HR"), controller.getSubmittedProjectIds);
 router.get("/submission-details", auth, role("ADMIN", "HR"), controller.getSubmissionDetails);
 router.get("/pending-count", auth, role("ADMIN", "HR", "EA", "COORDINATOR"), controller.getPendingMarketingReportCount);
+router.get("/calendar", auth, role("ADMIN", "HR", "MANAGER"), controller.getMetaAdsCalendar);
+router.put("/calendar", auth, role("ADMIN", "HR"), controller.saveMetaAdsCalendar);
+router.get("/uploads", auth, role("ADMIN", "HR", "EA", "COORDINATOR", "MANAGER"), controller.getMetaAdsReportUploads);
 router.get("/", auth, role("ADMIN", "HR", "EA", "COORDINATOR", "MANAGER"), controller.getMarketingReports);
 
 // Get single marketing report

@@ -585,6 +585,7 @@ model Project {
   dailyReports               ProjectDailyReport[]
   seoReports                 SeoReport[]
   seoCalendarEntries         SeoCalendarEntry[]
+  metaAdsCalendarEntries     MetaAdsCalendarEntry[]
   weeklyVoiceCalendarEntries WeeklyVoiceCalendarEntry[]
   seoUnableSubmissions       SeoUnableSubmission[]
   marketingReports           MarketingReport[]
@@ -777,6 +778,20 @@ model SeoCalendarEntry {
 
   project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
   createdBy User    @relation("CreatedSeoCalendarEntries", fields: [createdById], references: [id])
+
+  @@unique([projectId, date])
+  @@index([date])
+}
+
+model MetaAdsCalendarEntry {
+  id          String   @id @default(uuid())
+  projectId   String
+  date        DateTime @db.Date
+  createdById String
+  createdAt   DateTime @default(now())
+
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdBy User    @relation("CreatedMetaAdsCalendarEntries", fields: [createdById], references: [id])
 
   @@unique([projectId, date])
   @@index([date])
@@ -1187,6 +1202,7 @@ model User {
   createdProjectPendingItems        ProjectPendingItem[]           @relation("CreatedProjectPendingItems")
   submittedPendingItemFollowUps     ProjectPendingItemFollowUp[]   @relation("SubmittedProjectPendingItemFollowUps")
   createdSeoCalendarEntries         SeoCalendarEntry[]             @relation("CreatedSeoCalendarEntries")
+  createdMetaAdsCalendarEntries     MetaAdsCalendarEntry[]         @relation("CreatedMetaAdsCalendarEntries")
   createdWeeklyVoiceCalendarEntries WeeklyVoiceCalendarEntry[]     @relation("CreatedWeeklyVoiceCalendarEntries")
   createdShootWorkspaces            ShootWorkspace[]               @relation("UserCreatedShootWorkspaces")
   createdShootTasks                 ShootTask[]                    @relation("UserCreatedShootTasks")
