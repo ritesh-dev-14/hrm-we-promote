@@ -15,33 +15,23 @@ const getToday = () => {
   return istDate;
 };
 
-const ensureCanStopWork = async (user) => {
-  if (user.role === "EMPLOYEE") {
-    const logoutStatus = await employeeLogoutStatusService.getLogoutStatus(user);
+const getPendingWorkStatus = (user) =>
+  user.role === "MANAGER"
+    ? managerService.getManagerLogoutStatus(user)
+    : employeeLogoutStatusService.getLogoutStatus(user);
 
-    if (!logoutStatus.canLogout) {
-      const error = new ApiError(400, ERRORS.ATTENDANCE.PENDING_TASKS);
-      error.details = {
-        pendingTasks: logoutStatus.pendingTasks,
-      };
-      throw error;
-    }
+const ensureCanStopWork = async (user, attendance) => {
+  const logoutStatus = await getPendingWorkStatus(user);
+  if (logoutStatus.canLogout || attendance.endWorkAppeal?.status === "APPROVED") {
+    return;
   }
 
-  if (user.role === "MANAGER") {
-    const logoutStatus = await managerService.getManagerLogoutStatus(user);
-
-    if (!logoutStatus.canLogout) {
-      const error = new ApiError(400, ERRORS.ATTENDANCE.PENDING_TASKS);
-      error.details = {
-        pendingEaTasks: logoutStatus.pendingEaTasks,
-        pendingMarketingReports: logoutStatus.pendingMarketingReports,
-        pendingWeeklyVoiceReports: logoutStatus.pendingWeeklyVoiceReports,
-        pendingUploads: logoutStatus.pendingUploads,
-      };
-      throw error;
-    }
-  }
+  const error = new ApiError(400, ERRORS.ATTENDANCE.PENDING_TASKS);
+  error.details = {
+    ...logoutStatus,
+    workdayAppealStatus: attendance.endWorkAppeal?.status || "NONE",
+  };
+  throw error;
 };
 
 exports.startWork = async (userId) => {
@@ -85,7 +75,7 @@ exports.stopWork = async (user) => {
 
   const attendance = await prisma.attendance.findUnique({
     where: { userId_date: { userId, date: today } },
-    include: { breaks: true },
+    include: { breaks: true, endWorkAppeal: true },
   });
 
   if (!attendance || !attendance.startTime) {
@@ -102,7 +92,7 @@ exports.stopWork = async (user) => {
     throw new ApiError(400, ERRORS.ATTENDANCE.BREAK_ACTIVE);
   }
 
-  await ensureCanStopWork(user);
+  await ensureCanStopWork(user, attendance);
 
   const endTime = new Date();
 
@@ -211,6 +201,7 @@ exports.getTodayAttendance = async (userId) => {
     },
     include: {
       breaks: true,
+      endWorkAppeal: true,
     },
   });
 
@@ -241,11 +232,135 @@ exports.getAttendanceHistory = async (userId, query) => {
     orderBy: { date: "desc" },
     include: {
       breaks: true,
+      endWorkAppeal: true,
     },
   });
 
   return records;
 };
+
+exports.submitEndWorkAppeal = async (user, reason) => {
+  const normalizedReason = String(reason || "").trim();
+  if (!normalizedReason) {
+    throw new ApiError(400, "Please provide a reason for your appeal.");
+  }
+  if (normalizedReason.length > 2000) {
+    throw new ApiError(400, "Appeal reason cannot exceed 2000 characters.");
+  }
+
+  const today = getToday();
+  const attendance = await prisma.attendance.findUnique({
+    where: { userId_date: { userId: user.id, date: today } },
+    include: {
+      breaks: true,
+      endWorkAppeal: true,
+      user: { select: { name: true } },
+    },
+  });
+  if (!attendance?.startTime || attendance.endTime) {
+    throw new ApiError(400, ERRORS.ATTENDANCE.INVALID_STATE);
+  }
+  if (attendance.breaks.some((entry) => !entry.endTime)) {
+    throw new ApiError(400, ERRORS.ATTENDANCE.BREAK_ACTIVE);
+  }
+
+  const pendingWorkStatus = await getPendingWorkStatus(user);
+  if (pendingWorkStatus.canLogout) {
+    throw new ApiError(400, "You have no pending work to appeal. You can end your workday.");
+  }
+  if (attendance.endWorkAppeal?.status === "PENDING") {
+    throw new ApiError(409, "Your end-work appeal is already waiting for approval.");
+  }
+  if (attendance.endWorkAppeal?.status === "APPROVED") {
+    throw new ApiError(409, "Your appeal is already approved. You can end your workday.");
+  }
+
+  const pendingWork = JSON.parse(JSON.stringify(pendingWorkStatus));
+
+  return prisma.$transaction(async (transaction) => {
+    const appeal = await transaction.attendanceWorkdayAppeal.upsert({
+      where: { attendanceId: attendance.id },
+      create: {
+        attendanceId: attendance.id,
+        reason: normalizedReason,
+        pendingWork,
+      },
+      update: {
+        reason: normalizedReason,
+        pendingWork,
+        status: "PENDING",
+        reviewedAt: null,
+        reviewedById: null,
+        createdAt: new Date(),
+      },
+    });
+
+    const reviewers = await transaction.user.findMany({
+      where: { role: { in: ["HR", "COORDINATOR"] } },
+      select: { id: true },
+    });
+    if (reviewers.length > 0) {
+      await transaction.notification.createMany({
+        data: reviewers.map(({ id }) => ({
+          userId: id,
+          title: "End-work appeal needs review",
+          message: `${attendance.user?.name || user.employeeId || "A user"} submitted an appeal to end work with pending tasks.`,
+          type: "GENERAL",
+          level: "WARNING",
+          entityId: appeal.id,
+        })),
+      });
+    }
+
+    return appeal;
+  });
+};
+
+exports.getPendingEndWorkAppeals = async () =>
+  prisma.attendanceWorkdayAppeal.findMany({
+    where: { status: "PENDING" },
+    orderBy: { createdAt: "asc" },
+    include: {
+      attendance: {
+        select: {
+          date: true,
+          startTime: true,
+          user: {
+            select: {
+              name: true,
+              employeeId: true,
+              role: true,
+              department: { select: { name: true } },
+            },
+          },
+        },
+      },
+    },
+  });
+
+const reviewEndWorkAppeal = async (appealId, reviewerId, status) => {
+  const result = await prisma.attendanceWorkdayAppeal.updateMany({
+    where: { id: appealId, status: "PENDING" },
+    data: {
+      status,
+      reviewedAt: new Date(),
+      reviewedById: reviewerId,
+    },
+  });
+  if (result.count === 0) {
+    throw new ApiError(404, "Pending end-work appeal not found.");
+  }
+
+  return prisma.attendanceWorkdayAppeal.findUnique({
+    where: { id: appealId },
+  });
+};
+
+exports.approveEndWorkAppeal = (appealId, reviewerId) =>
+  reviewEndWorkAppeal(appealId, reviewerId, "APPROVED");
+
+exports.rejectEndWorkAppeal = (appealId, reviewerId) =>
+  reviewEndWorkAppeal(appealId, reviewerId, "REJECTED");
 
 
 exports.getAttendanceSummary = async (userId) => {

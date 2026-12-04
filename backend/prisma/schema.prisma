@@ -47,6 +47,12 @@ enum SidebarAccessStatus {
   REJECTED
 }
 
+enum WorkdayAppealStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
 enum SetupType {
   PREMIUM
   VERY_PREMIUM
@@ -217,9 +223,25 @@ model Attendance {
   createdAt           DateTime            @default(now())
   user                User                @relation(fields: [userId], references: [id])
   breaks              Break[]
+  endWorkAppeal       AttendanceWorkdayAppeal?
 
   @@unique([userId, date])
   @@index([userId, date(sort: Desc)])
+}
+
+model AttendanceWorkdayAppeal {
+  id           String             @id @default(uuid())
+  attendanceId String             @unique
+  reason       String
+  pendingWork  Json
+  status       WorkdayAppealStatus @default(PENDING)
+  createdAt    DateTime           @default(now())
+  reviewedAt   DateTime?
+  reviewedById String?
+  attendance   Attendance         @relation(fields: [attendanceId], references: [id], onDelete: Cascade)
+  reviewedBy   User?              @relation("AttendanceWorkdayAppealReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
 }
 
 model Break {
@@ -1191,6 +1213,7 @@ model User {
   dailyVideoTarget                  Int                            @default(0)
   dailyPostTarget                   Int                            @default(0)
   attendances                       Attendance[]
+  reviewedWorkdayAppeals            AttendanceWorkdayAppeal[]      @relation("AttendanceWorkdayAppealReviewer")
   employeeCoverages                 EmployeeTaskCoverage[]         @relation("EmployeeCoverage")
   managerCoverages                  EmployeeTaskCoverage[]         @relation("ManagerCoverage")
   reviewedLeaves                    Leave[]                        @relation("LeaveReviewer")

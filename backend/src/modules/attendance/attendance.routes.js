@@ -9,6 +9,25 @@ router.post("/start", auth, controller.startWork);
 router.post("/break/start", auth, controller.startBreak);
 router.post("/break/end", auth, controller.endBreak);
 router.post("/stop", auth, controller.stopWork);
+router.post("/end-work-appeal", auth, controller.submitEndWorkAppeal);
+router.get(
+  "/end-work-appeals",
+  auth,
+  role("HR", "COORDINATOR", "ADMIN"),
+  controller.getPendingEndWorkAppeals
+);
+router.post(
+  "/end-work-appeals/:appealId/approve",
+  auth,
+  role("HR", "COORDINATOR", "ADMIN"),
+  controller.approveEndWorkAppeal
+);
+router.post(
+  "/end-work-appeals/:appealId/reject",
+  auth,
+  role("HR", "COORDINATOR", "ADMIN"),
+  controller.rejectEndWorkAppeal
+);
 
 // 🔹 NEW (READ APIs)
 router.get("/today", auth, controller.getTodayAttendance);

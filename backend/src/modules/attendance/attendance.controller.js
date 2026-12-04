@@ -31,6 +31,50 @@ exports.stopWork = async (req, res, next) => {
   }
 };
 
+exports.submitEndWorkAppeal = async (req, res, next) => {
+  try {
+    const data = await attendanceService.submitEndWorkAppeal(req.user, req.body?.reason);
+    return res.status(201).json({
+      success: true,
+      message: "End-work appeal submitted for review",
+      data,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+exports.getPendingEndWorkAppeals = async (req, res, next) => {
+  try {
+    const data = await attendanceService.getPendingEndWorkAppeals();
+    return res.status(200).json({
+      success: true,
+      message: "Pending end-work appeals fetched",
+      data,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+exports.approveEndWorkAppeal = async (req, res, next) => {
+  try {
+    const data = await attendanceService.approveEndWorkAppeal(req.params.appealId, req.user.id);
+    return res.status(200).json({ success: true, message: "End-work appeal approved", data });
+  } catch (error) {
+    next(error);
+  }
+};
+
+exports.rejectEndWorkAppeal = async (req, res, next) => {
+  try {
+    const data = await attendanceService.rejectEndWorkAppeal(req.params.appealId, req.user.id);
+    return res.status(200).json({ success: true, message: "End-work appeal rejected", data });
+  } catch (error) {
+    next(error);
+  }
+};
+
 // 🔹 START BREAK
 exports.startBreak = async (req, res, next) => {
   try {
