@@ -4,6 +4,8 @@ const multer = require("multer");
 const auth = require("../../middlewares/auth.middleware");
 const role = require("../../middlewares/role.middleware");
 const controller = require("./marketing-report.controller");
+const validate = require("../../middlewares/validate.middleware");
+const { saveMetaAdsMonthlyPlanSchema } = require("./marketing-report.validation");
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 10 * 1024 * 1024 },
@@ -17,8 +19,8 @@ router.post("/", auth, role("MANAGER"), upload.single("screenshot"), controller.
 router.get("/submitted-projects", auth, role("ADMIN", "HR"), controller.getSubmittedProjectIds);
 router.get("/submission-details", auth, role("ADMIN", "HR"), controller.getSubmissionDetails);
 router.get("/pending-count", auth, role("ADMIN", "HR", "EA", "COORDINATOR"), controller.getPendingMarketingReportCount);
-router.get("/calendar", auth, role("ADMIN", "HR", "MANAGER"), controller.getMetaAdsCalendar);
-router.put("/calendar", auth, role("ADMIN", "HR"), controller.saveMetaAdsCalendar);
+router.get("/monthly-plans", auth, role("ADMIN", "HR", "MANAGER"), controller.getMetaAdsMonthlyPlans);
+router.put("/monthly-plans/:projectId", auth, role("ADMIN", "HR"), validate(saveMetaAdsMonthlyPlanSchema), controller.saveMetaAdsMonthlyPlan);
 router.get("/uploads", auth, role("ADMIN", "HR", "EA", "COORDINATOR", "MANAGER"), controller.getMetaAdsReportUploads);
 router.get("/", auth, role("ADMIN", "HR", "EA", "COORDINATOR", "MANAGER"), controller.getMarketingReports);
 

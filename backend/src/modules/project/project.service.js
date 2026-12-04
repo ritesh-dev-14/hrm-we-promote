@@ -6,6 +6,7 @@ const { sendProjectAssignedToManagerMail } = require("../mail/mail.service");
 const { incrementUnread } = require("../../services/sidebarUnread.service");
 const { shouldEnableProjectOnboarding } = require("../project-onboarding/project-onboarding.checklist");
 
+const VALID_PRIORITIES = ["P1", "P2", "P3", "P4"];
 
 const FREQUENCY_DEPARTMENTS = [
   "SEO",
@@ -450,10 +451,28 @@ exports.createProject = async (user, body) => {
 };
 
 exports.getProjects = async (user, query = {}) => {
-  const { page = 1, limit = 15, search = "", department = "", status = "", activation = "", isRunning } = query;
+  const {
+    page = 1,
+    limit = 15,
+    search = "",
+    department = "",
+    status = "",
+    activation = "",
+    isRunning,
+    clientPriority = "",
+  } = query;
 
   const take = Math.min(Number(limit), 100);
   const skip = (Math.max(Number(page), 1) - 1) * take;
+  const normalizedPriority = String(clientPriority).toUpperCase();
+  if (
+    normalizedPriority &&
+    normalizedPriority !== "ALL" &&
+    normalizedPriority !== "UNSET" &&
+    !VALID_PRIORITIES.includes(normalizedPriority)
+  ) {
+    throw new ApiError(400, "Invalid project priority filter.");
+  }
 
   const roleFilter =
     user.role === "MANAGER"
@@ -478,6 +497,11 @@ exports.getProjects = async (user, query = {}) => {
     ...(activation === "active" ? { status: { not: "PAUSED" } } : {}),
     ...(activation === "deactivated" ? { status: "PAUSED" } : {}),
     ...(isRunning !== undefined ? { isRunning: isRunning === "true" || isRunning === true } : {}),
+    ...(normalizedPriority === "UNSET"
+      ? { clientPriority: null }
+      : normalizedPriority && normalizedPriority !== "ALL"
+        ? { clientPriority: normalizedPriority }
+        : {}),
   };
  
   if (["ADMIN", "HR", "MANAGER"].includes(user.role) && query.summary === "true") {
@@ -496,6 +520,7 @@ exports.getProjects = async (user, query = {}) => {
           monthlyBudgets: {
             select: { month: true, year: true, amount: true },
           },
+          clientPriority: true,
           objective: true,
           area: true,
           fundsAddedBy: true,
@@ -1619,8 +1644,6 @@ exports.renewProject = async (user, projectId, body) => {
 };
 
 // ── Allowed enum values ──────────────────────────────────────────────────────
-const VALID_PRIORITIES = ["P1", "P2", "P3", "P4"];
-
 exports.updateClientPriority = async (user, projectId, body) => {
   if (!["ADMIN", "HR", "EA"].includes(user.role)) {
     throw new ApiError(403, ERRORS.AUTH.ACCESS_DENIED);

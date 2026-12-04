@@ -138,7 +138,6 @@ exports.getShootAssignees = async () => {
 // 🔒 MANAGER LOGOUT STATUS
 // Checks if the manager can log out:
 //   1. No pending EA-assigned tasks for today
-//   2. All Meta Ads projects scheduled for today have submitted a report
 //
 const getDayBounds = (date = new Date()) => {
   const start = new Date(date);
@@ -148,28 +147,8 @@ const getDayBounds = (date = new Date()) => {
   return { start, end };
 };
 
-const getDateKeyInIST = (date = new Date()) => {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Kolkata",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(date);
-  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
-  return `${values.year}-${values.month}-${values.day}`;
-};
-
-const getDateRangeInIST = (dateKey) => {
-  const [year, month, day] = dateKey.split("-").map(Number);
-  const start = new Date(Date.UTC(year, month - 1, day) - 330 * 60 * 1000);
-  return { gte: start, lt: new Date(start.getTime() + 24 * 60 * 60 * 1000) };
-};
-
 exports.getManagerLogoutStatus = async (user) => {
   const { start, end } = getDayBounds();
-  const metaAdsDateKey = getDateKeyInIST();
-  const metaAdsCalendarDate = new Date(`${metaAdsDateKey}T00:00:00.000Z`);
-  const metaAdsReportDateRange = getDateRangeInIST(metaAdsDateKey);
   const DONE_STATUSES = ["VERIFIED", "COMPLETED"];
   const getWeekNumber = (date = new Date()) => {
     const startOfYear = new Date(date.getFullYear(), 0, 1);
@@ -184,7 +163,6 @@ exports.getManagerLogoutStatus = async (user) => {
   const [
     eaAssignments,
     eaCoordinatorAssignments,
-    metaAdsCalendarEntries,
     weeklyVoiceCalendarEntries,
     submittedReports,
     uploadsSheets,
@@ -233,45 +211,6 @@ exports.getManagerLogoutStatus = async (user) => {
         },
         createdBy: {
           select: { id: true, name: true, role: true },
-        },
-      },
-    }),
-    prisma.metaAdsCalendarEntry.findMany({
-      where: {
-        date: metaAdsCalendarDate,
-        project: { assignments: { some: { managerId: user.id } } },
-      },
-      select: {
-        id: true,
-        projectId: true,
-        date: true,
-        project: {
-          select: {
-            id: true,
-            projectName: true,
-            clientName: true,
-            department: {
-              select: { id: true, name: true },
-            },
-            marketingReports: {
-              where: {
-                managerId: user.id,
-                date: metaAdsReportDateRange,
-              },
-              orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
-              take: 1,
-              select: {
-                id: true,
-                date: true,
-                approvalStatus: true,
-                unableToSubmitReason: true,
-              },
-            },
-            assignments: {
-              where: { managerId: user.id },
-              select: { managerId: true },
-            },
-          },
         },
       },
     }),
@@ -350,27 +289,6 @@ exports.getManagerLogoutStatus = async (user) => {
     .filter((a) => !DONE_STATUSES.includes(a.status))
     .sort((a, b) => new Date(a.workDate) - new Date(b.workDate));
 
-  const pendingMarketingReports = metaAdsCalendarEntries
-    .filter((entry) => {
-      const report = entry.project.marketingReports[0];
-      return !report || report.approvalStatus === "REJECTED";
-    })
-    .map((entry) => ({
-      id: entry.id,
-      calendarEntryId: entry.id,
-      projectId: entry.projectId,
-      projectName: entry.project.projectName,
-      clientName: entry.project.clientName,
-      department: "Meta Ads",
-      departmentName: entry.project.department?.name || "Marketing",
-      date: entry.date.toISOString().slice(0, 10),
-      workDate: entry.date,
-      status: "PENDING",
-      reportId: entry.project.marketingReports[0]?.id || null,
-      reportStatus: entry.project.marketingReports[0]?.approvalStatus || "NOT_SUBMITTED",
-      unableToSubmitReason: entry.project.marketingReports[0]?.unableToSubmitReason || null,
-    }));
-
   const submittedClientIds = new Set();
   submittedReports.forEach(r => {
     // Depending on how JSON is returned by Prisma (string vs object)
@@ -426,7 +344,6 @@ exports.getManagerLogoutStatus = async (user) => {
 
   const canLogout =
     pendingEaTasks.length === 0 && 
-    pendingMarketingReports.length === 0 &&
     pendingWeeklyVoiceReports.length === 0 &&
     pendingUploads.length === 0;
 
@@ -434,7 +351,7 @@ exports.getManagerLogoutStatus = async (user) => {
     canLogout,
     date: start.toISOString().slice(0, 10),
     pendingEaTasks,
-    pendingMarketingReports,
+    pendingMarketingReports: [],
     pendingWeeklyVoiceReports,
     pendingUploads,
   };

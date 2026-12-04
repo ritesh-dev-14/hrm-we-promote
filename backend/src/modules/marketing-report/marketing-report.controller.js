@@ -52,18 +52,22 @@ exports.getPendingMarketingReportCount = async (req, res, next) => {
   }
 };
 
-exports.getMetaAdsCalendar = async (req, res, next) => {
+exports.getMetaAdsMonthlyPlans = async (req, res, next) => {
   try {
-    const data = await service.getMetaAdsCalendar(req.user, req.query);
+    const data = await service.getMetaAdsMonthlyPlans(req.user, req.query);
     res.json({ success: true, data });
   } catch (err) {
     next(err);
   }
 };
 
-exports.saveMetaAdsCalendar = async (req, res, next) => {
+exports.saveMetaAdsMonthlyPlan = async (req, res, next) => {
   try {
-    const data = await service.saveMetaAdsCalendar(req.user, req.body);
+    const data = await service.saveMetaAdsMonthlyPlan(
+      req.user,
+      req.params.projectId,
+      req.body,
+    );
     res.json({ success: true, data });
   } catch (err) {
     next(err);
