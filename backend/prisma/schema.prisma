@@ -615,8 +615,25 @@ model Project {
   whatsappMessages           WhatsappMessage[]           @relation("ProjectWhatsappMessages")
   campaigns                  Campaign[]
   shootWorkspaces            ShootWorkspace[]
+  shootStatuses              ProjectShootStatus[]
   pendingItems               ProjectPendingItem[]
   onboardingItems            ProjectOnboardingItem[]
+}
+
+model ProjectShootStatus {
+  id                 String   @id @default(uuid())
+  projectId          String
+  statusDate         DateTime @db.Date
+  status             String
+  tentativeShootDate DateTime? @db.Date
+  reason             String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, statusDate])
+  @@index([statusDate])
 }
 
 model ProjectMonthlyBudget {

@@ -4,6 +4,17 @@ const ERRORS = require('../utils/errors');
 const { formatPhoneNumber } = require('./whatsappService');
 const dailyReportService = require('../modules/daily-report/daily-report.service');
 
+const getDateKeyInIST = (date) => {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date(date));
+  const dateParts = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  return `${dateParts.year}-${dateParts.month}-${dateParts.day}`;
+};
+
 /**
  * Generate daily client message with rich Social Media and/or Marketing data.
  *
@@ -65,6 +76,7 @@ exports.generateDailyClientMessage = async (projectId, date = new Date(), { requ
     let monthlySheetDay = null;
     let todayUploads    = [];
     let socialContentDates = null;
+    let socialShootStatus = null;
 
     if (isSocialMedia) {
       const contentDates = await dailyReportService.getSocialMediaContentDates(
@@ -72,6 +84,15 @@ exports.generateDailyClientMessage = async (projectId, date = new Date(), { requ
         date,
       );
       socialContentDates = contentDates.get(project.id);
+      const shootStatusDate = new Date(`${getDateKeyInIST(date)}T00:00:00.000Z`);
+      socialShootStatus = await prisma.projectShootStatus.findUnique({
+        where: {
+          projectId_statusDate: {
+            projectId,
+            statusDate: shootStatusDate,
+          },
+        },
+      });
 
       // 3a. Today's entry from the Content Calendar (ProjectMonthlySheetDay)
       monthlySheetDay = await prisma.projectMonthlySheetDay.findFirst({
@@ -123,6 +144,9 @@ exports.generateDailyClientMessage = async (projectId, date = new Date(), { requ
       marketingReport,
       isSocialMedia,
       socialContentDates,
+      shootStatus: socialShootStatus?.status,
+      tentativeShootDate: socialShootStatus?.tentativeShootDate,
+      shootStatusReason: socialShootStatus?.reason,
       pendingItems,
       date: isSeo ? seoReport?.checkDate || date : date,
     });
@@ -163,6 +187,9 @@ function buildMessage({
   marketingReport,
   isSocialMedia,
   socialContentDates,
+  shootStatus,
+  tentativeShootDate,
+  shootStatusReason,
   pendingItems,
   date,
 }) {
@@ -172,6 +199,22 @@ function buildMessage({
   const adSpent = marketingReport?.todayAmountSpend ? formatNumber(marketingReport.todayAmountSpend) : '0';
   const reach = marketingReport?.todayReachObtained ? formatNumber(marketingReport.todayReachObtained) : '0';
   const leads = marketingReport?.leadObtained ? formatNumber(marketingReport.leadObtained) : '0';
+  const normalizedShootStatus = String(shootStatus || '').trim().toUpperCase();
+  const formattedShootStatus =
+    normalizedShootStatus === 'PLANNED'
+      ? 'Planned'
+      : normalizedShootStatus === 'NOT_PLANNED'
+        ? 'Not Planned'
+        : 'Not updated';
+  const formattedShootDate =
+    normalizedShootStatus === 'PLANNED' && tentativeShootDate
+      ? new Date(tentativeShootDate).toLocaleDateString('en-IN', {
+        day: '2-digit',
+        month: 'long',
+        year: 'numeric',
+        timeZone: 'Asia/Kolkata',
+      })
+      : 'N/A';
 
   const lastUpdateDate = new Date(date);
   const dateStr = lastUpdateDate.toLocaleDateString('en-IN', {
@@ -194,6 +237,10 @@ ${isSocialMedia ? `📱 SOCIAL MEDIA REPORT
 
 Last Content Uploaded: ${socialContentDates?.lastContentUploaded || 'No content uploaded yet'}
 Next Expected Upload Date: ${socialContentDates?.nextExpectedUploadDate || 'Not scheduled'}
+
+🎥 SHOOT STATUS
+Status: ${formattedShootStatus}
+Tentative Shoot Date: ${formattedShootDate}${normalizedShootStatus === 'NOT_PLANNED' ? `\nReason: ${shootStatusReason || 'Not provided'}` : ''}
 
 ${divider}
 

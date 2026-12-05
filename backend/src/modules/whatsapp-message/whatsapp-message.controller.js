@@ -170,6 +170,41 @@ function groupPendingItemsByDepartment(projects, pendingItemsByProject, departme
 }
 exports.groupPendingItemsByDepartment = groupPendingItemsByDepartment;
 
+const getGroupClientName = (group) =>
+  group.projects.find((project) => project.clientName)?.clientName ||
+  group.projects[0]?.projectName || 'Client';
+
+function paginateMessageGroups(groups, { page, limit, search = '' }) {
+  const searchTerm = search.trim().toLowerCase();
+  const filteredGroups = groups
+    .filter((group) => {
+      if (!searchTerm) return true;
+      const searchableValues = [
+        group.clientPhone,
+        ...group.projects.flatMap((project) => [project.projectName, project.clientName]),
+        ...group.managerNames,
+        ...[...group.seo, ...group.marketing, ...group.socialMedia].map((entry) => entry.department),
+      ];
+      return searchableValues.some((value) =>
+        String(value || '').toLowerCase().includes(searchTerm)
+      );
+    })
+    .sort((left, right) =>
+      getGroupClientName(left).localeCompare(getGroupClientName(right)) ||
+      left.groupId.localeCompare(right.groupId)
+    );
+  const total = filteredGroups.length;
+  const totalPages = Math.ceil(total / limit);
+  const currentPage = totalPages ? Math.min(page, totalPages) : 1;
+  const start = (currentPage - 1) * limit;
+
+  return {
+    groups: filteredGroups.slice(start, start + limit),
+    pagination: { page: currentPage, limit, total, totalPages },
+  };
+}
+exports.paginateMessageGroups = paginateMessageGroups;
+
 function formatCombinedClientMessage(templateParameters) {
   const template = [
     'Hello {{1}},',
@@ -213,14 +248,30 @@ function formatCombinedClientMessage(templateParameters) {
  */
 exports.getMessagePreviews = async (req, res, next) => {
   try {
-    const data = await exports.buildClientMessagePreviews(req.user);
-    res.status(200).json({ success: true, data });
+    const page = req.query.page === undefined ? 1 : Number(req.query.page);
+    const limit = req.query.limit === undefined ? 12 : Number(req.query.limit);
+    const search = String(req.query.search || '').trim();
+    if (!Number.isSafeInteger(page) || page < 1 || page > 1000000) {
+      throw new ApiError(400, 'Page must be a positive whole number.');
+    }
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 50) {
+      throw new ApiError(400, 'Page size must be between 1 and 50.');
+    }
+    if (search.length > 100) {
+      throw new ApiError(400, 'Search must be 100 characters or fewer.');
+    }
+    const result = await exports.buildClientMessagePreviews(req.user, {
+      page,
+      limit,
+      search,
+    });
+    res.status(200).json({ success: true, ...result });
   } catch (error) {
     next(error);
   }
 };
 
-exports.buildClientMessagePreviews = async (user) => {
+exports.buildClientMessagePreviews = async (user, options = null) => {
     const today = getDateKeyInIST();
     const yesterday = shiftDateKey(today, -1);
     const reportUser = { ...user, role: 'ADMIN' };
@@ -280,19 +331,40 @@ exports.buildClientMessagePreviews = async (user) => {
       }
     }
 
-    const grouped = [...groups.values()];
+    let grouped = [...groups.values()];
+    let pagination = null;
+    if (options) {
+      const pagedGroups = paginateMessageGroups(grouped, options);
+      grouped = pagedGroups.groups;
+      pagination = pagedGroups.pagination;
+    }
+
     await Promise.all(grouped.map(async (group) => {
       const socialProjects = group.socialMedia.map((entry) => ({
         id: entry.projectId,
         projectName: entry.projectName,
       }));
+      const shootStatusDate = new Date(`${today}T00:00:00.000Z`);
+      const shootStatusEntries = await prisma.projectShootStatus.findMany({
+        where: {
+          projectId: { in: socialProjects.map((project) => project.id) },
+          statusDate: shootStatusDate,
+        },
+      });
+      const shootInfoByProjectId = new Map(
+        shootStatusEntries.map((entry) => [entry.projectId, entry])
+      );
       const contentDates = await dailyReportService.getSocialMediaContentDates(socialProjects, today);
       group.socialMediaReports = group.socialMedia.map((socialMediaEntry) => {
         const dates = contentDates.get(socialMediaEntry.projectId);
+        const shootInfo = shootInfoByProjectId.get(socialMediaEntry.projectId);
         return {
           projectName: socialMediaEntry.projectName,
           lastContentUploaded: dates?.lastContentUploaded || 'No content uploaded yet',
           nextExpectedUploadDate: dates?.nextExpectedUploadDate || 'Not scheduled',
+          shootStatus: shootInfo?.status || null,
+          tentativeShootDate: shootInfo?.tentativeShootDate || null,
+          shootStatusReason: shootInfo?.reason || null,
           contentCalendar: {
             ...socialMediaEntry.contentCalendar,
             lastContentUploaded: dates?.lastContentUploaded || 'No content uploaded yet',
@@ -323,7 +395,7 @@ exports.buildClientMessagePreviews = async (user) => {
       items.push(item);
       pendingItemsByProject.set(item.projectId, items);
     });
-    return grouped.map((group) => {
+    const previews = grouped.map((group) => {
       group.pendingItemsByDepartment = groupPendingItemsByDepartment(
         group.projects,
         pendingItemsByProject,
@@ -336,17 +408,26 @@ exports.buildClientMessagePreviews = async (user) => {
         groupId: group.groupId,
         projectIds: [...new Set(group.projects.map((project) => project.id))],
         projectNames: [...new Set(group.projects.map((project) => project.projectName))],
-        clientName: group.projects.find((project) => project.clientName)?.clientName ||
-          group.projects[0]?.projectName || 'Client',
+        clientName: getGroupClientName(group),
         clientPhone: group.clientPhone ? String(group.clientPhone).replace(/\s+/g, '') : null,
         isClientPhoneValid: group.isClientPhoneValid,
         departmentNames: [...new Set(reportEntries.map((entry) => entry.department))],
         managerNames: [...group.managerNames],
         projects: group.projects,
-        socialMediaReports: group.socialMediaReports.map(({ projectName, lastContentUploaded, nextExpectedUploadDate }) => ({
+        socialMediaReports: group.socialMediaReports.map(({
           projectName,
           lastContentUploaded,
           nextExpectedUploadDate,
+          shootStatus,
+          tentativeShootDate,
+          shootStatusReason,
+        }) => ({
+          projectName,
+          lastContentUploaded,
+          nextExpectedUploadDate,
+          shootStatus,
+          tentativeShootDate,
+          shootStatusReason,
         })),
         pendingItemsByDepartment: Object.fromEntries(
           Object.entries(group.pendingItemsByDepartment).map(([department, items]) => [
@@ -359,6 +440,7 @@ exports.buildClientMessagePreviews = async (user) => {
         messageBody: formatCombinedClientMessage(templateParameters),
       };
     });
+    return pagination ? { data: previews, pagination } : previews;
 };
 
 /**
