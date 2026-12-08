@@ -794,6 +794,7 @@ model SeoReport {
   clientContactNumber String?
   keywords            String[]
   rankingNo           Int
+  pageNumber          Int?
   checkDate           DateTime
   sheetUrl            String?
   screenshotUrl       String

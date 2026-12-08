@@ -37,6 +37,18 @@ const calendarDateKey = (date) => new Date(date).toISOString().slice(0, 10);
 const normalizeCalendarDate = (date) =>
   new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
 
+const parseOptionalPageNumber = (value) => {
+  if (value === undefined || value === null || String(value).trim() === "") return null;
+  const pageNumber = Number(value);
+  if (!Number.isInteger(pageNumber) || pageNumber < 1 || pageNumber > 999999) {
+    throw new ApiError(400, {
+      code: ERRORS.VALIDATION.INVALID_INPUT.code,
+      message: "A valid page number is required.",
+    });
+  }
+  return pageNumber;
+};
+
 const requireScheduledSeoReport = async (projectId, reportDate) => {
   const scheduledEntry = await prisma.seoCalendarEntry.findUnique({
     where: {
@@ -58,6 +70,7 @@ const formatReport = (report) => ({
   keywords: report.keywords,
   clientContactNumber: report.clientContactNumber,
   rankingNo: report.rankingNo,
+  pageNumber: report.pageNumber,
   checkDate: report.checkDate,
   sheetUrl: report.sheetUrl,
   screenshotUrl: report.screenshotUrl,
@@ -113,6 +126,7 @@ exports.createSeoReport = async (user, body, file) => {
       message: "projectId, keywords, rankingNo, checkDate, and sheetUrl are required.",
     });
   }
+  const pageNumber = parseOptionalPageNumber(body.pageNumber);
 
   const checkDate = new Date(body.checkDate);
   if (Number.isNaN(checkDate.getTime())) {
@@ -227,6 +241,7 @@ exports.createSeoReport = async (user, body, file) => {
       clientContactNumber: body.clientContactNumber || null,
       keywords,
       rankingNo,
+      pageNumber,
       checkDate,
       sheetUrl: sheetUrl.toString(),
       screenshotUrl,
@@ -439,6 +454,9 @@ exports.updateSeoReport = async (user, reportId, body, file) => {
       message: "A valid ranking number is required.",
     });
   }
+  const pageNumber = body.pageNumber === undefined
+    ? existingReport.pageNumber
+    : parseOptionalPageNumber(body.pageNumber);
 
   const checkDate = new Date(body.checkDate);
   if (!body.checkDate || Number.isNaN(checkDate.getTime())) {
@@ -497,6 +515,7 @@ exports.updateSeoReport = async (user, reportId, body, file) => {
       clientContactNumber: body.clientContactNumber || null,
       keywords: keywords.map((keyword) => keyword.trim()),
       rankingNo,
+      pageNumber,
       checkDate,
       sheetUrl: sheetUrl.toString(),
       remarks: body.remarks || null,
