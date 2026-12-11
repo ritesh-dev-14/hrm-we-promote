@@ -147,17 +147,36 @@ const getDayBounds = (date = new Date()) => {
   return { start, end };
 };
 
-exports.getManagerLogoutStatus = async (user) => {
-  const { start, end } = getDayBounds();
+const parseDateFilter = (dateKey) => {
+  if (dateKey === undefined) return new Date();
+  if (typeof dateKey !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
+    throw new ApiError(400, "A valid date in YYYY-MM-DD format is required.");
+  }
+  const [year, month, day] = dateKey.split("-").map(Number);
+  const date = new Date(0);
+  date.setFullYear(year, month - 1, day);
+  date.setHours(0, 0, 0, 0);
+  if (
+    date.getFullYear() !== year ||
+    date.getMonth() !== month - 1 ||
+    date.getDate() !== day
+  ) {
+    throw new ApiError(400, "A valid date in YYYY-MM-DD format is required.");
+  }
+  return date;
+};
+
+exports.getManagerLogoutStatus = async (user, dateKey) => {
+  const requestedDate = parseDateFilter(dateKey);
+  const { start, end } = getDayBounds(requestedDate);
   const DONE_STATUSES = ["VERIFIED", "COMPLETED"];
-  const getWeekNumber = (date = new Date()) => {
+  const getWeekNumber = (date) => {
     const startOfYear = new Date(date.getFullYear(), 0, 1);
     const diffDays = Math.floor((date - startOfYear) / (24 * 60 * 60 * 1000));
     return Math.floor(diffDays / 7) + 1;
   };
-  const now = new Date();
-  const weekNumber = getWeekNumber(now);
-  const year = now.getFullYear();
+  const weekNumber = getWeekNumber(start);
+  const year = start.getFullYear();
 
   // These checks do not depend on each other, so run their database reads together.
   const [
@@ -349,7 +368,7 @@ exports.getManagerLogoutStatus = async (user) => {
 
   return {
     canLogout,
-    date: start.toISOString().slice(0, 10),
+    date: dateKey || start.toISOString().slice(0, 10),
     pendingEaTasks,
     pendingMarketingReports: [],
     pendingWeeklyVoiceReports,

@@ -90,7 +90,7 @@ exports.getDashboardStats = async (
 // 🔒 MANAGER LOGOUT STATUS
 exports.getLogoutStatus = async (req, res, next) => {
   try {
-    const data = await service.getManagerLogoutStatus(req.user);
+    const data = await service.getManagerLogoutStatus(req.user, req.query.date);
     res.json({ success: true, data });
   } catch (err) {
     next(err);
