@@ -1,6 +1,7 @@
 const prisma = require("../../config/prisma");
 const ApiError = require("../../utils/ApiError");
 const cloudinary = require("../../utils/cloudinary");
+const { getDepartmentReportFilter } = require("./weekly-voice-report.utils");
 
 const parseCalendarDate = (value) => {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
@@ -429,7 +430,7 @@ exports.getAllReports = async (query) => {
   const { department, weekNumber, year, reportType } = query;
   const where = {};
   
-  if (department) where.department = department;
+  if (department) Object.assign(where, getDepartmentReportFilter(department));
   if (weekNumber) where.weekNumber = parseInt(weekNumber);
   if (year) where.year = parseInt(year);
   if (reportType) where.reportType = reportType;

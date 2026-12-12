@@ -5,6 +5,7 @@ const cloudinary = require("../../utils/cloudinary");
 const { sendProjectAssignedToManagerMail } = require("../mail/mail.service");
 const { incrementUnread } = require("../../services/sidebarUnread.service");
 const { shouldEnableProjectOnboarding } = require("../project-onboarding/project-onboarding.checklist");
+const { getDepartmentReportFilter } = require("../weekly-voice-report/weekly-voice-report.utils");
 
 const VALID_PRIORITIES = ["P1", "P2", "P3", "P4"];
 
@@ -871,7 +872,7 @@ exports.getClientConversation = async (user, projectId) => {
   const candidateReports = voiceDepartment
     ? await prisma.weeklyVoiceReport.findMany({
       where: {
-        department: voiceDepartment,
+        ...getDepartmentReportFilter(voiceDepartment),
         reportType: "VOICE",
         audioUrl: { not: null },
       },
