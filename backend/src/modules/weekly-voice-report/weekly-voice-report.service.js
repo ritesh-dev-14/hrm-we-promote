@@ -299,6 +299,12 @@ exports.getCalendar = async (user, query = {}) => {
   const periodByDate = new Map(
     entries.map((entry) => [calendarDateKey(entry.date), weeklyPeriodFromDate(entry.date)]),
   );
+  const entriesByProjectPeriod = new Map();
+  entries.forEach((entry) => {
+    const period = periodByDate.get(calendarDateKey(entry.date));
+    const key = `${entry.projectId}:${period.year}:${period.weekNumber}`;
+    entriesByProjectPeriod.set(key, (entriesByProjectPeriod.get(key) || 0) + 1);
+  });
   const periods = [...new Map(
     [...periodByDate.values()].map((period) => [`${period.year}:${period.weekNumber}`, period]),
   ).values()];
@@ -324,7 +330,12 @@ exports.getCalendar = async (user, query = {}) => {
     const period = periodByDate.get(calendarDateKey(entry.date));
     const projectReports = reports.flatMap((report) => {
       if (report.year !== period.year || report.weekNumber !== period.weekNumber) return [];
-      if (!report.scheduledDate || calendarDateKey(report.scheduledDate) !== calendarDateKey(entry.date)) return [];
+      if (report.scheduledDate) {
+        if (calendarDateKey(report.scheduledDate) !== calendarDateKey(entry.date)) return [];
+      } else {
+        const key = `${entry.projectId}:${period.year}:${period.weekNumber}`;
+        if (entriesByProjectPeriod.get(key) !== 1) return [];
+      }
       const client = parseReportClients(report.clients)
         .find((item) => String(item.id) === String(entry.projectId));
       if (!client) return [];
