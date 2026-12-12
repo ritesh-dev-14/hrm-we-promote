@@ -262,10 +262,23 @@ exports.getManagerLogoutStatus = async (user, dateKey) => {
               lt: reportPeriodBounds.end,
             },
           },
+          {
+            reportDate: {
+              gte: reportPeriodBounds.start,
+              lt: reportPeriodBounds.end,
+            },
+            scheduledDate: null,
+          },
         ],
         qaStatus: { not: "REJECTED" },
       },
-      select: { clients: true, scheduledDate: true, weekNumber: true, year: true },
+      select: {
+        clients: true,
+        scheduledDate: true,
+        reportDate: true,
+        weekNumber: true,
+        year: true,
+      },
     }),
     prisma.projectMonthlySheet.findMany({
       where: {
@@ -316,9 +329,28 @@ exports.getManagerLogoutStatus = async (user, dateKey) => {
 
   const submittedClientIds = new Set();
   submittedReports.forEach(r => {
-    const reportPeriod = r.scheduledDate
+    let reportPeriod = r.scheduledDate
       ? getWeeklyPeriod(r.scheduledDate)
       : { year: r.year, weekNumber: r.weekNumber };
+    if (!r.scheduledDate && r.reportDate) {
+      const reportDate = new Date(r.reportDate);
+      const submittedPeriod = getWeeklyPeriod(reportDate);
+      const reportDayOfYear = Math.floor(
+        (Date.UTC(
+          reportDate.getUTCFullYear(),
+          reportDate.getUTCMonth(),
+          reportDate.getUTCDate(),
+        ) - Date.UTC(reportDate.getUTCFullYear(), 0, 1)) / (24 * 60 * 60 * 1000),
+      ) + 1;
+      const legacyDayOfYearWeek = Math.floor((reportDayOfYear - 1) / 7) + 1;
+      if (
+        r.year === submittedPeriod.year
+        && r.weekNumber === legacyDayOfYearWeek
+        && legacyDayOfYearWeek !== submittedPeriod.weekNumber
+      ) {
+        reportPeriod = submittedPeriod;
+      }
+    }
     if (reportPeriod.year !== year || reportPeriod.weekNumber !== weekNumber) return;
     // Depending on how JSON is returned by Prisma (string vs object)
     const clientsObj = typeof r.clients === 'string' ? JSON.parse(r.clients) : r.clients;

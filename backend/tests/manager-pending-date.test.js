@@ -123,3 +123,67 @@ test("manager pending status counts a legacy report in its scheduled week only",
     });
   }
 });
+
+test("manager pending status recovers an unscheduled report saved with a stale day-of-year week", async () => {
+  const methods = [
+    [prisma.taskAssignment, "findMany"],
+    [prisma.coordinatorAssignment, "findMany"],
+    [prisma.weeklyVoiceCalendarEntry, "findMany"],
+    [prisma.weeklyVoiceReport, "findMany"],
+    [prisma.projectMonthlySheet, "findMany"],
+  ];
+  const originals = methods.map(([model, method]) => model[method]);
+  const report = {
+    year: 2026,
+    weekNumber: 50,
+    scheduledDate: null,
+    reportDate: new Date("2026-12-12T10:00:00.000Z"),
+    clients: [{ id: "project-1", reason: "Client unavailable" }],
+  };
+  const projectEntry = {
+    id: "entry-1",
+    projectId: "project-1",
+    date: new Date("2026-12-12T00:00:00.000Z"),
+    project: {
+      projectName: "Project One",
+      clientName: "Client One",
+      department: { name: "Marketing" },
+    },
+  };
+
+  prisma.taskAssignment.findMany = async () => [];
+  prisma.coordinatorAssignment.findMany = async () => [];
+  prisma.weeklyVoiceCalendarEntry.findMany = async () => [projectEntry];
+  prisma.weeklyVoiceReport.findMany = async ({ where }) => {
+    const [storedWeekFilter, scheduledDateFilter, reportDateFilter] = where.OR;
+    const matchesStoredWeek = report.year === storedWeekFilter.year
+      && report.weekNumber === storedWeekFilter.weekNumber
+      && !report.scheduledDate;
+    const matchesScheduledDate = report.scheduledDate
+      && report.scheduledDate >= scheduledDateFilter.scheduledDate.gte
+      && report.scheduledDate < scheduledDateFilter.scheduledDate.lt;
+    const matchesReportDate = !report.scheduledDate
+      && report.reportDate >= reportDateFilter.reportDate.gte
+      && report.reportDate < reportDateFilter.reportDate.lt;
+    return matchesStoredWeek || matchesScheduledDate || matchesReportDate ? [report] : [];
+  };
+  prisma.projectMonthlySheet.findMany = async () => [];
+
+  try {
+    const submittedWeek = await managerService.getManagerLogoutStatus(
+      { id: "manager-1" },
+      "2026-12-12",
+    );
+    const followingWeek = await managerService.getManagerLogoutStatus(
+      { id: "manager-1" },
+      "2026-12-15",
+    );
+
+    assert.equal(submittedWeek.pendingWeeklyVoiceReports.length, 0);
+    assert.equal(followingWeek.pendingWeeklyVoiceReports.length, 1);
+  } finally {
+    methods.forEach(([model, method], index) => {
+      model[method] = originals[index];
+    });
+  }
+});
