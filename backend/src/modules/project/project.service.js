@@ -461,6 +461,7 @@ exports.getProjects = async (user, query = {}) => {
     activation = "",
     isRunning,
     clientPriority = "",
+    managerId = "",
   } = query;
 
   const take = Math.min(Number(limit), 100);
@@ -504,6 +505,12 @@ exports.getProjects = async (user, query = {}) => {
         ? { clientPriority: normalizedPriority }
         : {}),
   };
+  if (managerId && user.role !== "MANAGER") {
+    where.AND = [
+      ...(where.AND || []),
+      { assignments: { some: { managerId } } },
+    ];
+  }
  
   if (["ADMIN", "HR", "MANAGER"].includes(user.role) && query.summary === "true") {
     const [projects, total] = await Promise.all([
