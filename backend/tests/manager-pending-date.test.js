@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const prisma = require("../src/config/prisma");
 const managerService = require("../src/modules/manager/manager.service");
 
-test("manager pending status loads obligations for the requested date", async () => {
+test("manager pending status loads date obligations and weekly report submissions", async () => {
   const methods = [
     [prisma.taskAssignment, "findMany"],
     [prisma.coordinatorAssignment, "findMany"],
@@ -38,8 +38,10 @@ test("manager pending status loads obligations for the requested date", async ()
       assert.equal(bounds.lt.getDate(), 18);
     }
 
-    const weeklyReportQuery = queries.find((entry) => entry.where?.scheduledDate);
-    assert.equal(weeklyReportQuery.where.scheduledDate.toISOString(), "2026-06-17T00:00:00.000Z");
+    const weeklyReportQuery = queries.find((entry) => entry.where?.weekNumber);
+    assert.equal(weeklyReportQuery.where.weekNumber, 24);
+    assert.equal(weeklyReportQuery.where.year, 2026);
+    assert.equal(weeklyReportQuery.where.scheduledDate, undefined);
   } finally {
     methods.forEach(([model, method], index) => {
       model[method] = originals[index];

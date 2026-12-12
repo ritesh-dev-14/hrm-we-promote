@@ -48,7 +48,7 @@ test("calendar includes an undated reason report when the project has one entry 
   }
 });
 
-test("calendar does not assign an undated report when a project has multiple entries that week", async () => {
+test("calendar shows a weekly reason report on each scheduled date for the same project and week", async () => {
   const originalFindEntries = prisma.weeklyVoiceCalendarEntry.findMany;
   const originalFindReports = prisma.weeklyVoiceReport.findMany;
   const project = {
@@ -67,7 +67,7 @@ test("calendar does not assign an undated report when a project has multiple ent
     managerId: "manager-1",
     year: 2026,
     weekNumber: 50,
-    scheduledDate: null,
+    scheduledDate: new Date("2026-12-12T00:00:00.000Z"),
     clients: [{ id: "project-1", reason: "Client unavailable" }],
     reportType: "UNABLE_TO_SUBMIT",
     status: "Unable to Submit",
@@ -82,7 +82,11 @@ test("calendar does not assign an undated report when a project has multiple ent
     );
 
     assert.equal(entries.length, 2);
-    assert.deepEqual(entries.map((entry) => entry.reports.length), [0, 0]);
+    assert.deepEqual(entries.map((entry) => entry.reports.length), [1, 1]);
+    assert.deepEqual(entries.map((entry) => entry.reports[0].reason), [
+      "Client unavailable",
+      "Client unavailable",
+    ]);
   } finally {
     prisma.weeklyVoiceCalendarEntry.findMany = originalFindEntries;
     prisma.weeklyVoiceReport.findMany = originalFindReports;

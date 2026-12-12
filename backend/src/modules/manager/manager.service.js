@@ -256,7 +256,6 @@ exports.getManagerLogoutStatus = async (user, dateKey) => {
         managerId: user.id,
         weekNumber,
         year,
-        scheduledDate: new Date(Date.UTC(start.getFullYear(), start.getMonth(), start.getDate())),
         qaStatus: { not: "REJECTED" },
       },
       select: { clients: true },
