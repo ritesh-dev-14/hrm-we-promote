@@ -880,8 +880,6 @@ exports.getClientConversation = async (user, projectId) => {
     ? await prisma.weeklyVoiceReport.findMany({
       where: {
         ...getDepartmentReportFilter(voiceDepartment),
-        reportType: "VOICE",
-        audioUrl: { not: null },
       },
       include: {
         manager: { select: { id: true, name: true, email: true, employeeId: true } },
@@ -890,23 +888,33 @@ exports.getClientConversation = async (user, projectId) => {
     })
     : [];
 
-  const voiceReports = candidateReports.filter((report) => {
+  const voiceReports = candidateReports.flatMap((report) => {
     const clients = Array.isArray(report.clients)
       ? report.clients
       : typeof report.clients === "string"
         ? JSON.parse(report.clients)
         : [];
-    return clients.some((client) => String(client?.id) === String(projectId));
-  }).map((report) => ({
-    id: report.id,
-    audioUrl: report.audioUrl,
-    weekNumber: report.weekNumber,
-    year: report.year,
-    reportDate: report.reportDate,
-    submittedAt: report.updatedAt || report.createdAt,
-    status: report.status,
-    manager: report.manager,
-  }));
+    const client = clients.find((item) => String(item?.id) === String(projectId));
+    if (!client) return [];
+    return [{
+      id: report.id,
+      reportType: report.reportType,
+      audioUrl: report.audioUrl,
+      audioUrls: report.audioUrls,
+      screenshots: report.screenshots,
+      reason: client.reason || (
+        report.reportType === "UNABLE_TO_SUBMIT" ? report.status : null
+      ),
+      weekNumber: report.weekNumber,
+      year: report.year,
+      reportDate: report.reportDate,
+      submittedAt: report.updatedAt || report.createdAt,
+      status: report.status,
+      qaStatus: report.qaStatus,
+      qaFeedback: report.qaFeedback,
+      manager: report.manager,
+    }];
+  });
 
   return {
     project: {
