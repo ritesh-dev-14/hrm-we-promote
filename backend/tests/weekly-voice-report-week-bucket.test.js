@@ -1,0 +1,39 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+
+const prisma = require("../src/config/prisma");
+const service = require("../src/modules/weekly-voice-report/weekly-voice-report.service");
+
+test("QA places a report in the month week matching the manager's week-start number", async () => {
+  const originalFindProjects = prisma.project.findMany;
+  const originalFindReports = prisma.weeklyVoiceReport.findMany;
+  prisma.project.findMany = async () => [{
+    id: "project-1",
+    projectName: "Project One",
+    status: "ONGOING",
+    assignments: [{ manager: { id: "manager-1", name: "Manager One" } }],
+  }];
+  prisma.weeklyVoiceReport.findMany = async () => [{
+    id: "report-1",
+    year: 2026,
+    weekNumber: 49,
+    clients: [{ id: "project-1", name: "Project One" }],
+    reportType: "VOICE",
+    status: "Submitted",
+    qaStatus: "PENDING",
+    manager: { id: "manager-1", name: "Manager One" },
+  }];
+
+  try {
+    const tracking = await service.getQAMetaAdsTracking({ year: "2026", month: "12" });
+
+    assert.equal(tracking.weeks[0].weekNumber, 48);
+    assert.equal(tracking.weeks[0].stats.submittedCount, 0);
+    assert.equal(tracking.weeks[1].weekNumber, 49);
+    assert.equal(tracking.weeks[1].stats.submittedCount, 1);
+    assert.equal(tracking.weeks[1].submittedProjects[0].reportId, "report-1");
+  } finally {
+    prisma.project.findMany = originalFindProjects;
+    prisma.weeklyVoiceReport.findMany = originalFindReports;
+  }
+});

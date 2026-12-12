@@ -178,7 +178,7 @@ exports.createSeoReport = async (user, body, file) => {
     throw new ApiError(404, {
       code: ERRORS.VALIDATION.INVALID_INPUT.code,
       message: "Project not found.",
-    });
+    });8
   }
 
   if (!SEO_DEPARTMENTS.some((d) => project.department?.name?.toLowerCase().includes("seo"))) {

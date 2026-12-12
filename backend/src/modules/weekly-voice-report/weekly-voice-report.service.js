@@ -476,7 +476,7 @@ exports.getQAMetaAdsTracking = async (query) => {
 
   const getWeekNum = (date) => {
     const days = Math.floor((date - startOfYear) / (24 * 60 * 60 * 1000));
-    return Math.max(1, Math.ceil(days / 7));
+    return Math.floor(days / 7) + 1;
   };
 
   const weekChunks = [
@@ -516,8 +516,8 @@ exports.getQAMetaAdsTracking = async (query) => {
 
   // Calculate weekNumbers for each chunk
   const weekNumbers = weekChunks.map((c) => {
-    const sampleDate = new Date(year, monthIndex, Math.min(c.startDay + 3, daysInMonth));
-    return getWeekNum(sampleDate);
+    const startDate = new Date(year, monthIndex, c.startDay);
+    return getWeekNum(startDate);
   });
 
   // Fetch all reports for the target weeks in this year
@@ -551,8 +551,7 @@ exports.getQAMetaAdsTracking = async (query) => {
 
   // Build weekly summaries
   const weeks = weekChunks.map((c, idx) => {
-    const sampleDate = new Date(year, monthIndex, Math.min(c.startDay + 3, daysInMonth));
-    const weekNum = getWeekNum(sampleDate);
+    const weekNum = weekNumbers[idx];
 
     const weekReports = reports.filter((r) => r.weekNumber === weekNum);
 
