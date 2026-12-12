@@ -1,7 +1,12 @@
 const prisma = require("../../config/prisma");
 const ApiError = require("../../utils/ApiError");
 const cloudinary = require("../../utils/cloudinary");
-const { getDepartmentReportFilter } = require("./weekly-voice-report.utils");
+const {
+  getDepartmentReportFilter,
+  getWeeklyPeriod,
+  getWeeklyPeriodBounds,
+  getMonthWeeks,
+} = require("./weekly-voice-report.utils");
 
 const parseCalendarDate = (value) => {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
@@ -12,14 +17,6 @@ const parseCalendarDate = (value) => {
 };
 
 const calendarDateKey = (date) => new Date(date).toISOString().slice(0, 10);
-const weeklyPeriodFromDate = (date) => {
-  const year = date.getUTCFullYear();
-  const yearStart = Date.UTC(year, 0, 1);
-  return {
-    year,
-    weekNumber: Math.floor((date.getTime() - yearStart) / (7 * 24 * 60 * 60 * 1000)) + 1,
-  };
-};
 const isAllowedVoiceDepartment = (departmentName) => {
   const name = String(departmentName || "").toLowerCase();
   return name.includes("seo") || name.includes("social") || name.includes("smm")
@@ -63,7 +60,7 @@ exports.submitReport = async (user, body, files, singleFile) => {
     throw new ApiError(400, "A valid scheduled report date is required.");
   }
   if (scheduledDate) {
-    const period = weeklyPeriodFromDate(scheduledDate);
+    const period = getWeeklyPeriod(scheduledDate);
     if (Number(weekNumber) !== period.weekNumber || Number(year) !== period.year) {
       throw new ApiError(400, "The selected report week does not match the scheduled date.");
     }
@@ -169,11 +166,23 @@ exports.submitReport = async (user, body, files, singleFile) => {
   let existingReport = null;
 
   if (targetClientId) {
+    const reportPeriodBounds = scheduledDate
+      ? getWeeklyPeriodBounds(scheduledDate)
+      : null;
     const candidateReports = await prisma.weeklyVoiceReport.findMany({
       where: {
         managerId: user.id,
-        weekNumber: parseInt(weekNumber),
-        year: parseInt(year)
+        OR: [
+          { weekNumber: parseInt(weekNumber), year: parseInt(year), scheduledDate: null },
+          ...(reportPeriodBounds
+            ? [{
+              scheduledDate: {
+                gte: reportPeriodBounds.start,
+                lt: reportPeriodBounds.end,
+              },
+            }]
+            : []),
+        ],
       }
     });
 
@@ -193,6 +202,8 @@ exports.submitReport = async (user, body, files, singleFile) => {
       data: {
         department,
         scheduledDate: scheduledDate || existingReport.scheduledDate,
+        weekNumber: parseInt(weekNumber),
+        year: parseInt(year),
         reportType,
         audioUrl: reportType === "VOICE" ? (audioUrls[0] || null) : null,
         audioUrls: reportType === "VOICE" && audioUrls.length > 0 ? audioUrls : null,
@@ -297,10 +308,16 @@ exports.getCalendar = async (user, query = {}) => {
   if (entries.length === 0) return [];
 
   const periodByDate = new Map(
-    entries.map((entry) => [calendarDateKey(entry.date), weeklyPeriodFromDate(entry.date)]),
+    entries.map((entry) => [calendarDateKey(entry.date), getWeeklyPeriod(entry.date)]),
   );
   const periods = [...new Map(
     [...periodByDate.values()].map((period) => [`${period.year}:${period.weekNumber}`, period]),
+  ).values()];
+  const reportDateRanges = [...new Map(
+    entries.map((entry) => {
+      const bounds = getWeeklyPeriodBounds(entry.date);
+      return [`${bounds.start.toISOString()}:${bounds.end.toISOString()}`, bounds];
+    }),
   ).values()];
   const managerIds = isManager && !canManageCalendar
     ? [user.id]
@@ -311,7 +328,12 @@ exports.getCalendar = async (user, query = {}) => {
     ? await prisma.weeklyVoiceReport.findMany({
       where: {
         managerId: { in: managerIds },
-        OR: periods.map(({ year, weekNumber }) => ({ year, weekNumber })),
+        OR: [
+          ...periods.map(({ year, weekNumber }) => ({ year, weekNumber })),
+          ...reportDateRanges.map((range) => ({
+            scheduledDate: { gte: range.start, lt: range.end },
+          })),
+        ],
       },
       include: {
         manager: { select: { id: true, name: true, employeeId: true } },
@@ -323,7 +345,10 @@ exports.getCalendar = async (user, query = {}) => {
   return entries.map((entry) => {
     const period = periodByDate.get(calendarDateKey(entry.date));
     const projectReports = reports.flatMap((report) => {
-      if (report.year !== period.year || report.weekNumber !== period.weekNumber) return [];
+      const reportPeriod = report.scheduledDate
+        ? getWeeklyPeriod(report.scheduledDate)
+        : { year: report.year, weekNumber: report.weekNumber };
+      if (reportPeriod.year !== period.year || reportPeriod.weekNumber !== period.weekNumber) return [];
       const client = parseReportClients(report.clients)
         .find((item) => String(item.id) === String(entry.projectId));
       if (!client) return [];
@@ -428,11 +453,36 @@ exports.getUploads = async (user) => {
 exports.getAllReports = async (query) => {
   const { department, weekNumber, year, reportType } = query;
   const where = {};
-  
-  if (department) Object.assign(where, getDepartmentReportFilter(department));
-  if (weekNumber) where.weekNumber = parseInt(weekNumber);
-  if (year) where.year = parseInt(year);
+  const filters = [];
+
+  if (department) filters.push(getDepartmentReportFilter(department));
+  if (weekNumber) {
+    const targetWeekNumber = parseInt(weekNumber);
+    const targetYear = year ? parseInt(year) : null;
+    const matchingWeek = targetYear
+      ? Array.from({ length: 12 }, (_, monthIndex) => getMonthWeeks(targetYear, monthIndex))
+        .flat()
+        .find((week) => week.weekNumber === targetWeekNumber)
+      : null;
+    const reportPeriodFilter = { weekNumber: targetWeekNumber };
+    if (targetYear) reportPeriodFilter.year = targetYear;
+    if (matchingWeek) {
+      const end = new Date(matchingWeek.endDate.getTime() + 24 * 60 * 60 * 1000);
+      filters.push({
+        OR: [
+          { ...reportPeriodFilter, scheduledDate: null },
+          { scheduledDate: { gte: matchingWeek.startDate, lt: end } },
+        ],
+      });
+    } else {
+      filters.push(reportPeriodFilter);
+    }
+  } else if (year) {
+    where.year = parseInt(year);
+  }
   if (reportType) where.reportType = reportType;
+  if (filters.length === 1) Object.assign(where, filters[0]);
+  if (filters.length > 1) where.AND = filters;
 
   return prisma.weeklyVoiceReport.findMany({
     where,
@@ -469,25 +519,9 @@ exports.getQAMetaAdsTracking = async (query) => {
     isCurrent: year === currentYear && idx + 1 === currentMonth
   }));
 
-  // Calculate weeks for the selected month
+  // Calculate the app's seven-day date blocks in the selected month.
   const monthIndex = month - 1;
-  const daysInMonth = new Date(year, month, 0).getDate();
-  const startOfYear = new Date(year, 0, 1);
-
-  const getWeekNum = (date) => {
-    const days = Math.floor((date - startOfYear) / (24 * 60 * 60 * 1000));
-    return Math.floor(days / 7) + 1;
-  };
-
-  const weekChunks = [
-    { startDay: 1, endDay: 7, label: "Week 1" },
-    { startDay: 8, endDay: 14, label: "Week 2" },
-    { startDay: 15, endDay: 21, label: "Week 3" },
-    { startDay: 22, endDay: 28, label: "Week 4" },
-  ];
-  if (daysInMonth > 28) {
-    weekChunks.push({ startDay: 29, endDay: daysInMonth, label: "Week 5" });
-  }
+  const weekChunks = getMonthWeeks(year, monthIndex);
 
   // Get active Meta Ads projects
   const activeProjects = await prisma.project.findMany({
@@ -514,17 +548,18 @@ exports.getQAMetaAdsTracking = async (query) => {
     orderBy: { projectName: "asc" }
   });
 
-  // Calculate weekNumbers for each chunk
-  const weekNumbers = weekChunks.map((c) => {
-    const startDate = new Date(year, monthIndex, c.startDay);
-    return getWeekNum(startDate);
-  });
-
-  // Fetch all reports for the target weeks in this year
+  // Fetch reports for each weekly date block in the selected month.
   const rawReports = await prisma.weeklyVoiceReport.findMany({
     where: {
-      year,
-      weekNumber: { in: weekNumbers }
+      OR: weekChunks.flatMap((week) => [
+        { year: week.year, weekNumber: week.weekNumber },
+        {
+          scheduledDate: {
+            gte: week.startDate,
+            lt: new Date(week.endDate.getTime() + 24 * 60 * 60 * 1000),
+          },
+        },
+      ]),
     },
     include: {
       manager: {
@@ -551,9 +586,14 @@ exports.getQAMetaAdsTracking = async (query) => {
 
   // Build weekly summaries
   const weeks = weekChunks.map((c, idx) => {
-    const weekNum = weekNumbers[idx];
+    const weekNum = c.weekNumber;
 
-    const weekReports = reports.filter((r) => r.weekNumber === weekNum);
+    const weekReports = reports.filter((report) => {
+      const reportPeriod = report.scheduledDate
+        ? getWeeklyPeriod(report.scheduledDate)
+        : { year: report.year, weekNumber: report.weekNumber };
+      return reportPeriod.year === c.year && reportPeriod.weekNumber === weekNum;
+    });
 
     // Map which projects are submitted in this week
     const submittedProjects = [];
@@ -606,10 +646,11 @@ exports.getQAMetaAdsTracking = async (query) => {
       weekIndex: idx + 1,
       weekLabel: c.label,
       weekNumber: weekNum,
+      year: c.year,
       startDay: c.startDay,
       endDay: c.endDay,
-      startDate: new Date(year, monthIndex, c.startDay).toISOString(),
-      endDate: new Date(year, monthIndex, c.endDay).toISOString(),
+      startDate: c.startDate.toISOString(),
+      endDate: c.endDate.toISOString(),
       stats: {
         totalProjects: activeProjects.length,
         submittedCount: submittedProjects.length,

@@ -2,6 +2,10 @@ const prisma = require("../../config/prisma");
 const bcrypt = require("bcrypt");
 const ApiError = require("../../utils/ApiError");
 const ERRORS = require("../../utils/errors");
+const {
+  getWeeklyPeriod,
+  getWeeklyPeriodBounds,
+} = require("../weekly-voice-report/weekly-voice-report.utils");
 
 exports.createEmployee = async (user, body) => {
   // Check if email already exists
@@ -170,13 +174,9 @@ exports.getManagerLogoutStatus = async (user, dateKey) => {
   const requestedDate = parseDateFilter(dateKey);
   const { start, end } = getDayBounds(requestedDate);
   const DONE_STATUSES = ["VERIFIED", "COMPLETED"];
-  const getWeekNumber = (date) => {
-    const startOfYear = new Date(date.getFullYear(), 0, 1);
-    const diffDays = Math.floor((date - startOfYear) / (24 * 60 * 60 * 1000));
-    return Math.floor(diffDays / 7) + 1;
-  };
-  const weekNumber = getWeekNumber(start);
-  const year = start.getFullYear();
+  const reportDate = new Date(Date.UTC(start.getFullYear(), start.getMonth(), start.getDate()));
+  const { weekNumber, year } = getWeeklyPeriod(reportDate);
+  const reportPeriodBounds = getWeeklyPeriodBounds(reportDate);
 
   // These checks do not depend on each other, so run their database reads together.
   const [
@@ -254,11 +254,18 @@ exports.getManagerLogoutStatus = async (user, dateKey) => {
     prisma.weeklyVoiceReport.findMany({
       where: {
         managerId: user.id,
-        weekNumber,
-        year,
+        OR: [
+          { weekNumber, year, scheduledDate: null },
+          {
+            scheduledDate: {
+              gte: reportPeriodBounds.start,
+              lt: reportPeriodBounds.end,
+            },
+          },
+        ],
         qaStatus: { not: "REJECTED" },
       },
-      select: { clients: true },
+      select: { clients: true, scheduledDate: true, weekNumber: true, year: true },
     }),
     prisma.projectMonthlySheet.findMany({
       where: {
@@ -309,6 +316,10 @@ exports.getManagerLogoutStatus = async (user, dateKey) => {
 
   const submittedClientIds = new Set();
   submittedReports.forEach(r => {
+    const reportPeriod = r.scheduledDate
+      ? getWeeklyPeriod(r.scheduledDate)
+      : { year: r.year, weekNumber: r.weekNumber };
+    if (reportPeriod.year !== year || reportPeriod.weekNumber !== weekNumber) return;
     // Depending on how JSON is returned by Prisma (string vs object)
     const clientsObj = typeof r.clients === 'string' ? JSON.parse(r.clients) : r.clients;
     if (Array.isArray(clientsObj)) {

@@ -37,3 +37,17 @@ test("QA places a report in the month week matching the manager's week-start num
     prisma.weeklyVoiceReport.findMany = originalFindReports;
   }
 });
+
+test("weekly period maps dates in the 8–14 block to the same report week", () => {
+  const { getWeeklyPeriod, getMonthWeeks } = require("../src/modules/weekly-voice-report/weekly-voice-report.utils");
+
+  assert.deepEqual(getWeeklyPeriod(new Date("2026-12-10T00:00:00.000Z")), {
+    year: 2026,
+    weekNumber: 49,
+  });
+  assert.equal(getWeeklyPeriod(new Date("2026-12-14T00:00:00.000Z")).weekNumber, 49);
+  assert.equal(getWeeklyPeriod(new Date("2026-12-15T00:00:00.000Z")).weekNumber, 50);
+  const decemberWeeks = getMonthWeeks(2026, 11);
+  assert.equal(decemberWeeks[1].weekNumber, 49);
+  assert.equal(decemberWeeks[2].weekNumber, 50);
+});

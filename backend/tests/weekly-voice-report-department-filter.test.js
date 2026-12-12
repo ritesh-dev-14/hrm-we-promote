@@ -20,13 +20,16 @@ test("admin report filtering includes reports stored with department suffixes", 
       year: "2026",
     });
 
-    assert.deepEqual(query.where.OR, [
+    assert.deepEqual(query.where.AND[0].OR, [
       { department: { contains: "marketing", mode: "insensitive" } },
       { department: { contains: "meta", mode: "insensitive" } },
       { department: { contains: "ads", mode: "insensitive" } },
     ]);
-    assert.equal(query.where.weekNumber, 49);
-    assert.equal(query.where.year, 2026);
+    assert.deepEqual(query.where.AND[1].OR[0], {
+      weekNumber: 49,
+      year: 2026,
+      scheduledDate: null,
+    });
   } finally {
     prisma.weeklyVoiceReport.findMany = originalFindMany;
   }
@@ -109,6 +112,33 @@ test("admin client conversation includes a reason-only weekly report", async () 
     assert.equal(conversation.voiceReports[0].reason, "Client could not be reached");
   } finally {
     prisma.project.findUnique = originalFindProject;
+    prisma.weeklyVoiceReport.findMany = originalFindReports;
+  }
+});
+
+test("admin weekly report query includes reports with matching scheduled dates", async () => {
+  const originalFindReports = prisma.weeklyVoiceReport.findMany;
+  let reportQuery;
+  prisma.weeklyVoiceReport.findMany = async (args) => {
+    reportQuery = args;
+    return [];
+  };
+
+  try {
+    await weeklyVoiceReportService.getAllReports({
+      department: "Marketing",
+      weekNumber: "49",
+      year: "2026",
+    });
+
+    assert.deepEqual(reportQuery.where.AND[1].OR[0], {
+      weekNumber: 49,
+      year: 2026,
+      scheduledDate: null,
+    });
+    assert.equal(reportQuery.where.AND[1].OR[1].scheduledDate.gte.toISOString(), "2026-12-08T00:00:00.000Z");
+    assert.equal(reportQuery.where.AND[1].OR[1].scheduledDate.lt.toISOString(), "2026-12-15T00:00:00.000Z");
+  } finally {
     prisma.weeklyVoiceReport.findMany = originalFindReports;
   }
 });

@@ -26,4 +26,52 @@ const getDepartmentReportFilter = (department) => {
   };
 };
 
-module.exports = { getDepartmentReportFilter };
+const getWeeklyPeriod = (date) => {
+  const year = date.getUTCFullYear();
+  const periodStartDay = Math.floor((date.getUTCDate() - 1) / 7) * 7 + 1;
+  const periodStart = Date.UTC(year, date.getUTCMonth(), periodStartDay);
+  const yearStart = Date.UTC(year, 0, 1);
+  return {
+    year,
+    weekNumber: Math.floor((periodStart - yearStart) / (7 * 24 * 60 * 60 * 1000)) + 1,
+  };
+};
+
+const getWeeklyPeriodBounds = (date) => {
+  const startDay = Math.floor((date.getUTCDate() - 1) / 7) * 7 + 1;
+  const start = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), startDay));
+  const daysInMonth = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
+  const end = new Date(Date.UTC(
+    date.getUTCFullYear(),
+    date.getUTCMonth(),
+    Math.min(startDay + 7, daysInMonth + 1),
+  ));
+  return { start, end };
+};
+
+const getMonthWeeks = (year, monthIndex) => {
+  const daysInMonth = new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate();
+  const weeks = [];
+  for (let startDay = 1; startDay <= daysInMonth; startDay += 7) {
+    const endDay = Math.min(startDay + 6, daysInMonth);
+    const startDate = new Date(Date.UTC(year, monthIndex, startDay));
+    const period = getWeeklyPeriod(startDate);
+    weeks.push({
+      ...period,
+      startDate,
+      endDate: new Date(Date.UTC(year, monthIndex, endDay)),
+      startDay,
+      endDay,
+      label: `Week ${weeks.length + 1}`,
+    });
+  }
+
+  return weeks;
+};
+
+module.exports = {
+  getDepartmentReportFilter,
+  getWeeklyPeriod,
+  getWeeklyPeriodBounds,
+  getMonthWeeks,
+};

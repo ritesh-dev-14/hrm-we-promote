@@ -23,7 +23,7 @@ test("calendar includes an undated reason report when the project has one entry 
     id: "report-1",
     managerId: "manager-1",
     year: 2026,
-    weekNumber: 50,
+    weekNumber: 49,
     scheduledDate: null,
     clients: [{ id: "project-1", name: "Project One", reason: "Client unavailable" }],
     reportType: "UNABLE_TO_SUBMIT",
@@ -48,7 +48,7 @@ test("calendar includes an undated reason report when the project has one entry 
   }
 });
 
-test("calendar shows a weekly reason report on each scheduled date for the same project and week", async () => {
+test("calendar corrects a legacy report's week using its scheduled date", async () => {
   const originalFindEntries = prisma.weeklyVoiceCalendarEntry.findMany;
   const originalFindReports = prisma.weeklyVoiceReport.findMany;
   const project = {
