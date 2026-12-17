@@ -120,9 +120,14 @@ function getCombinedReportTemplateParameters(group, date) {
       : 'Not reported'
   ));
   const rankings = seoReports.map((entry) => (
-    entry.report.hasReport && entry.report.rankingNo != null
-      ? String(entry.report.rankingNo)
-      : 'N/A'
+    [
+      entry.report.hasReport && entry.report.rankingNo != null
+        ? String(entry.report.rankingNo)
+        : 'N/A',
+      `Sheet link: ${entry.report.hasReport && entry.report.sheetUrl
+        ? entry.report.sheetUrl
+        : 'Not available'}`,
+    ].join('\n')
   ));
   const pendingTasks = formatPendingItems(group.pendingItems);
   const socialMediaReport = group.socialMediaReports[0];
@@ -414,6 +419,14 @@ exports.buildClientMessagePreviews = async (user, options = null) => {
         departmentNames: [...new Set(reportEntries.map((entry) => entry.department))],
         managerNames: [...group.managerNames],
         projects: group.projects,
+        seoReports: group.seo.map((entry) => ({
+          projectName: entry.projectName,
+          hasReport: entry.report.hasReport,
+          keywords: entry.report.keywords || [],
+          rankingNo: entry.report.rankingNo,
+          checkDate: entry.report.checkDate,
+          sheetUrl: entry.report.sheetUrl,
+        })),
         socialMediaReports: group.socialMediaReports.map(({
           projectName,
           lastContentUploaded,

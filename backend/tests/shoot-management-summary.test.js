@@ -8,8 +8,179 @@ const {
   buildWorkspaceSummaries,
   formatManagerShootSubmissions,
   formatWorkspaceUploadFeed,
+  getShootManagementSummary,
   getShootWorkspaces,
+  getWorkspaceUploadFeed,
+  approveEditorItemByClient,
+  markEditorItemUploaded,
 } = require('../src/modules/shoot-workspace/shoot-workspace.service');
+
+const createWorkspace = () => ({
+  id: 'workspace-1',
+  name: 'Shoot workspace',
+  projectId: 'project-1',
+  project: { id: 'project-1', projectName: 'Test Neww', clientName: 'Client' },
+  createdById: 'manager-1',
+  createdBy: { id: 'manager-1', employeeId: 'M-1', name: 'Manager', email: 'manager@example.com' },
+  members: [],
+  pendingUploadCount: 0,
+  videosUploadedCount: 0,
+  tasks: [{
+    id: 'shoot-1',
+    title: 'Shoot task',
+    noOfPics: 0,
+    noOfReels: 0,
+    assignments: [],
+    subtasks: [],
+    extraContent: [],
+  }],
+});
+
+const createVerifiedEditorItem = () => ({
+  id: 'editor-item-1',
+  title: 'Normal editor task',
+  description: 'Editor task not linked to a shoot',
+  status: 'VERIFIED',
+  dueDate: new Date('2026-12-17T00:00:00.000Z'),
+  priority: 'MEDIUM',
+  mediaType: 'VIDEO',
+  referenceLink: null,
+  rawDataLink: null,
+  clientApproved: false,
+  clientApprovedAt: null,
+  instagramUploaded: false,
+  instagramUploadedAt: null,
+  shootTaskId: null,
+  shootTask: null,
+  task: { projectId: null, projectName: 'test neww' },
+  assignments: [{
+    id: 'assignment-1',
+    status: 'VERIFIED',
+    employee: { id: 'employee-1', employeeId: 'E-1', name: 'Editor', email: 'editor@example.com' },
+    submission: {
+      id: 'submission-1',
+      driveLink: 'https://drive.example/editor-task',
+      submittedAt: new Date('2026-12-17T00:00:00.000Z'),
+      verifiedByManager: true,
+    },
+  }],
+});
+
+test('upload feed includes verified normal editor tasks matched by the linked project name', async () => {
+  const originalWorkspaceFindUnique = prisma.shootWorkspace.findUnique;
+  const originalTaskItemFindMany = prisma.taskItem.findMany;
+  const workspace = createWorkspace();
+  const editorItem = createVerifiedEditorItem();
+  let itemQuery;
+
+  prisma.shootWorkspace.findUnique = async () => workspace;
+  prisma.taskItem.findMany = async (query) => {
+    itemQuery = query;
+    return [editorItem];
+  };
+
+  try {
+    const feed = await getWorkspaceUploadFeed({ id: 'manager-1', role: 'MANAGER' }, workspace.id);
+
+    assert.ok(itemQuery.where.OR.some((filter) =>
+      filter.task?.projectName?.equals === 'Test Neww'
+      && filter.task.projectName.mode === 'insensitive',
+    ));
+    assert.equal(feed.editorItems.length, 1);
+    assert.equal(feed.editorItems[0].id, editorItem.id);
+    assert.equal(feed.editorItems[0].shoot.title, 'test neww');
+  } finally {
+    prisma.shootWorkspace.findUnique = originalWorkspaceFindUnique;
+    prisma.taskItem.findMany = originalTaskItemFindMany;
+  }
+});
+
+test('normal editor tasks matched by project name can be approved from shoot management', async () => {
+  const originalWorkspaceFindUnique = prisma.shootWorkspace.findUnique;
+  const originalTaskItemFindFirst = prisma.taskItem.findFirst;
+  const originalTaskItemUpdate = prisma.taskItem.update;
+  const originalTransaction = prisma.$transaction;
+  const workspace = createWorkspace();
+  let editorItem = createVerifiedEditorItem();
+  const itemQueries = [];
+
+  prisma.shootWorkspace.findUnique = async () => workspace;
+  prisma.taskItem.findFirst = async (query) => {
+    itemQueries.push(query);
+    return editorItem;
+  };
+  prisma.taskItem.update = async ({ data }) => {
+    editorItem = { ...editorItem, ...data };
+    return editorItem;
+  };
+  prisma.$transaction = async (callback) => callback({
+    taskItem: {
+      update: async ({ data }) => {
+        editorItem = { ...editorItem, ...data };
+        return editorItem;
+      },
+    },
+    shootWorkspace: {
+      update: async ({ data }) => ({
+        id: workspace.id,
+        videosUploadedCount: workspace.videosUploadedCount + data.videosUploadedCount.increment,
+      }),
+    },
+  });
+
+  try {
+    const result = await approveEditorItemByClient(
+      { id: 'manager-1', role: 'MANAGER' },
+      workspace.id,
+      editorItem.id,
+    );
+    const uploadResult = await markEditorItemUploaded(
+      { id: 'manager-1', role: 'MANAGER' },
+      workspace.id,
+      editorItem.id,
+    );
+
+    assert.ok(itemQueries.every((query) => query.where.OR.some((filter) =>
+      filter.task?.projectName?.equals === 'Test Neww'
+      && filter.task.projectName.mode === 'insensitive',
+    )));
+    assert.equal(result.alreadyApproved, false);
+    assert.equal(result.item.clientApproved, true);
+    assert.equal(uploadResult.item.instagramUploaded, true);
+  } finally {
+    prisma.shootWorkspace.findUnique = originalWorkspaceFindUnique;
+    prisma.taskItem.findFirst = originalTaskItemFindFirst;
+    prisma.taskItem.update = originalTaskItemUpdate;
+    prisma.$transaction = originalTransaction;
+  }
+});
+
+test('shoot management summary counts verified normal editor work by linked project name', async () => {
+  const originalWorkspaceFindMany = prisma.shootWorkspace.findMany;
+  const originalTaskItemFindMany = prisma.taskItem.findMany;
+  const workspace = createWorkspace();
+  const editorItem = createVerifiedEditorItem();
+  let itemQuery;
+
+  prisma.shootWorkspace.findMany = async () => [workspace];
+  prisma.taskItem.findMany = async (query) => {
+    itemQuery = query;
+    return [editorItem];
+  };
+
+  try {
+    const summary = await getShootManagementSummary({ id: 'manager-1', role: 'MANAGER' });
+
+    assert.ok(itemQuery.where.task.OR.some((filter) =>
+      filter.projectName?.equals === 'Test Neww'
+      && filter.projectName.mode === 'insensitive',
+    ));
+    assert.equal(summary.videosEdited, 1);
+  } finally {
+    prisma.shootWorkspace.findMany = originalWorkspaceFindMany;
+    prisma.taskItem.findMany = originalTaskItemFindMany;
+  }
+});
 
 test('workspace submitted counts exclude reason-only shoot subtasks', async () => {
   const originalFindMany = prisma.shootWorkspace.findMany;

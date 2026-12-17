@@ -247,6 +247,26 @@ const formatWorkspace = (workspace, viewer) => {
 
 const sanitizeString = (value) => (typeof value === "string" ? value.trim() : "");
 
+const getWorkspaceEditorItemScope = (workspace) => {
+  const projectId = workspace.projectId || workspace.project?.id;
+  const projectNames = [...new Set(
+    [workspace.name, workspace.project?.projectName]
+      .map(sanitizeString)
+      .filter(Boolean),
+  )];
+
+  return {
+    OR: [
+      { shootTask: { workspaceId: workspace.id } },
+      ...(projectId ? [{ task: { projectId } }] : []),
+      { task: { project: { shootWorkspaces: { some: { id: workspace.id } } } } },
+      ...projectNames.map((projectName) => ({
+        task: { projectName: { equals: projectName, mode: "insensitive" } },
+      })),
+    ],
+  };
+};
+
 const normalizeShootSubtaskType = (value) => {
   const normalized = String(value || "").trim().toUpperCase();
   if (normalized === "IMAGE" || normalized === "PHOTO") return "PIC";
@@ -263,7 +283,8 @@ const getVerifiedEditorMediaCounts = async (workspaces) => {
       sanitizeString(workspace.project?.projectName),
       sanitizeString(workspace.name),
     ])
-    .filter(Boolean);
+    .filter(Boolean)
+    .filter((name, index, names) => names.indexOf(name) === index);
 
   if (projectIds.length === 0 && projectNames.length === 0) return new Map();
 
@@ -274,7 +295,9 @@ const getVerifiedEditorMediaCounts = async (workspaces) => {
       task: {
         OR: [
           ...(projectIds.length > 0 ? [{ projectId: { in: projectIds } }] : []),
-          ...(projectNames.length > 0 ? [{ projectName: { in: projectNames } }] : []),
+          ...projectNames.map((projectName) => ({
+            projectName: { equals: projectName, mode: "insensitive" },
+          })),
         ],
       },
     },
@@ -296,10 +319,31 @@ const getVerifiedEditorMediaCounts = async (workspaces) => {
 
   const counts = new Map();
   for (const item of editorItems) {
-    const keys = [
-      item.task.projectId,
-      `name:${sanitizeString(item.task.projectName).toLowerCase()}`,
-    ].filter(Boolean);
+    const itemProjectId = item.task.projectId;
+    const itemProjectName = sanitizeString(item.task.projectName).toLowerCase();
+    const keys = new Set([
+      itemProjectId,
+      itemProjectName ? `name:${itemProjectName}` : null,
+    ].filter(Boolean));
+
+    workspaces.forEach((workspace) => {
+      const workspaceProjectId = workspace.project?.id;
+      const workspaceNames = [
+        sanitizeString(workspace.project?.projectName),
+        sanitizeString(workspace.name),
+      ].filter(Boolean);
+      const matchesWorkspace = Boolean(
+        (itemProjectId && workspaceProjectId === itemProjectId)
+        || (itemProjectName && workspaceNames.some(
+          (name) => name.toLowerCase() === itemProjectName,
+        )),
+      );
+      if (!matchesWorkspace) return;
+
+      if (workspaceProjectId) keys.add(workspaceProjectId);
+      workspaceNames.forEach((name) => keys.add(`name:${name.toLowerCase()}`));
+    });
+
     for (const key of keys) {
       const existing = counts.get(key) || { videos: 0, pics: 0, videoLinks: [], picLinks: [] };
       const isPic = item.mediaType === "PIC";
@@ -883,11 +927,7 @@ exports.getWorkspaceUploadFeed = async (user, workspaceId) => {
 
   const editorItems = await prisma.taskItem.findMany({
     where: {
-      OR: [
-        { shootTask: { workspaceId: fullWorkspace.id } },
-        ...(fullWorkspace.projectId ? [{ task: { projectId: fullWorkspace.projectId } }] : []),
-        { task: { projectName: fullWorkspace.name } },
-      ],
+      ...getWorkspaceEditorItemScope(fullWorkspace),
       assignments: {
         some: {
           OR: [
@@ -914,15 +954,11 @@ exports.getWorkspaceUploadFeed = async (user, workspaceId) => {
 };
 
 const findManagedEditorItem = async (user, workspaceId, itemId) => {
-  await verifyWorkspaceOwnership(user, workspaceId);
+  const workspace = await verifyWorkspaceOwnership(user, workspaceId);
   const item = await prisma.taskItem.findFirst({
     where: {
       id: itemId,
-      OR: [
-        { shootTask: { workspaceId } },
-        { task: { project: { shootWorkspaces: { some: { id: workspaceId } } } } },
-        { task: { projectName: (await prisma.shootWorkspace.findUnique({ where: { id: workspaceId }, select: { name: true } }))?.name } },
-      ],
+      ...getWorkspaceEditorItemScope(workspace),
     },
     include: {
       shootTask: { select: { id: true, title: true, date: true } },
