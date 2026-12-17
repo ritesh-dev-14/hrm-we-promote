@@ -208,7 +208,7 @@ const formatWorkspace = (workspace, viewer) => {
 
   const formattedTasks = visibleTasks.map((task) => {
     const taskPendingCount = (task.subtasks || []).filter(
-      (sub) => sub.status === "SUBMITTED" || sub.status === "UNABLE_TO_SUBMIT"
+      (sub) => sub.status === "SUBMITTED"
     ).length;
 
     pendingSubmissionsCount += taskPendingCount;

@@ -1,13 +1,45 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
+const prisma = require('../src/config/prisma');
 const {
   buildShootManagementSummary,
   buildProjectSummaries,
   buildWorkspaceSummaries,
   formatManagerShootSubmissions,
   formatWorkspaceUploadFeed,
+  getShootWorkspaces,
 } = require('../src/modules/shoot-workspace/shoot-workspace.service');
+
+test('workspace submitted counts exclude reason-only shoot subtasks', async () => {
+  const originalFindMany = prisma.shootWorkspace.findMany;
+  prisma.shootWorkspace.findMany = async () => [{
+    id: 'workspace-1',
+    name: 'Shoot workspace',
+    createdBy: { id: 'manager-1', employeeId: 'M-1', name: 'Manager', email: 'manager@example.com' },
+    members: [],
+    tasks: [{
+      id: 'shoot-1',
+      title: 'Product shoot',
+      assignments: [],
+      extraContent: [],
+      subtasks: [
+        { id: 'submitted-1', title: 'Submitted reel', type: 'REEL', status: 'SUBMITTED', submissionLinks: ['https://video.example'] },
+        { id: 'unable-1', title: 'Unable reel', type: 'REEL', status: 'UNABLE_TO_SUBMIT', submissionLinks: [], unableToSubmitReason: 'Content not shot' },
+      ],
+    }],
+  }];
+
+  try {
+    const [workspace] = await getShootWorkspaces({ id: 'manager-1', role: 'MANAGER' });
+
+    assert.equal(workspace.pendingSubmissionsCount, 1);
+    assert.equal(workspace.tasks[0].pendingSubmissionsCount, 1);
+    assert.equal(workspace.tasks[0].subtasks[1].unableToSubmitReason, 'Content not shot');
+  } finally {
+    prisma.shootWorkspace.findMany = originalFindMany;
+  }
+});
 
 test('buildShootManagementSummary aggregates reel/pic and approval metrics correctly', () => {
   const summary = buildShootManagementSummary([
