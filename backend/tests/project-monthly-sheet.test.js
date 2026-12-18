@@ -166,3 +166,41 @@ test("monthly sheet updates allow removing every calendar row", async () => {
     mocks.restore();
   }
 });
+
+test("monthly upload summary includes rejection reasons for dashboard calendar details", async () => {
+  const originalSheetFindMany = prisma.projectMonthlySheet.findMany;
+  let query;
+  prisma.projectMonthlySheet.findMany = async (args) => {
+    query = args;
+    return [{
+    id: sheetId,
+    projectId,
+    month: 11,
+    year: 2026,
+    totalReels: 0,
+    totalPosts: 0,
+    project: { projectName: "Project One", clientName: "Client One" },
+    days: [{
+      id: "rejected-day",
+      date: dayDate,
+      videoUploadLinks: [],
+      contentUploadLinks: [],
+      uploadStatus: "REJECTED",
+      uploadRejectReason: "Link was missing.",
+    }],
+    }];
+  };
+
+  try {
+    const sheets = await service.getAllUploadCalendarSheets(
+      { id: "admin-1", role: "ADMIN" },
+      { summary: "true" },
+    );
+
+    assert.equal(query.select.days.select.uploadRejectReason, true);
+    assert.equal(sheets[0].days[0].uploadStatus, "REJECTED");
+    assert.equal(sheets[0].days[0].uploadRejectReason, "Link was missing.");
+  } finally {
+    prisma.projectMonthlySheet.findMany = originalSheetFindMany;
+  }
+});

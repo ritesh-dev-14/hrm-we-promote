@@ -367,6 +367,7 @@ exports.getAllUploadCalendarSheets = async (user, query = {}) => {
               reelType: true,
               postType: true,
               uploadStatus: true,
+              uploadRejectReason: true,
               videoUploadLinks: true,
               contentUploadLinks: true,
               uploadedAt: true,
