@@ -4,6 +4,21 @@ const assert = require("node:assert/strict");
 const prisma = require("../src/config/prisma");
 const service = require("../src/modules/weekly-voice-report/weekly-voice-report.service");
 
+test("deactivated projects are excluded from manager active voice projects", async () => {
+  const originalFindMany = prisma.projectAssignment.findMany;
+  prisma.projectAssignment.findMany = async () => [
+    { project: { id: "active", status: "ONGOING", isRunning: false } },
+    { project: { id: "paused-running", status: "PAUSED", isRunning: true } },
+  ];
+
+  try {
+    const activeClients = await service.getActiveClients({ id: "manager-1" });
+    assert.deepEqual(activeClients.map((project) => project.id), ["active"]);
+  } finally {
+    prisma.projectAssignment.findMany = originalFindMany;
+  }
+});
+
 test("QA places a report in the month week matching the manager's week-start number", async () => {
   const originalFindProjects = prisma.project.findMany;
   const originalFindReports = prisma.weeklyVoiceReport.findMany;

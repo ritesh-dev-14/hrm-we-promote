@@ -33,6 +33,18 @@ const parseReportClients = (clients) => {
   }
 };
 
+const isActiveVoiceProject = (project) =>
+  project?.status !== "PAUSED" &&
+  (project?.isRunning === true || project?.status === "ONGOING");
+
+const activeVoiceProjectWhere = {
+  status: { not: "PAUSED" },
+  OR: [
+    { isRunning: true },
+    { status: "ONGOING" },
+  ],
+};
+
 exports.submitReport = async (user, body, files, singleFile) => {
   const { department, clients, weekNumber, year, reportType: requestedReportType, reason } = body;
   
@@ -55,6 +67,21 @@ exports.submitReport = async (user, body, files, singleFile) => {
     ...client,
     ...(reason && reason.trim() ? { reason: reason.trim() } : {}),
   }));
+  if (parsedClients.length > 0) {
+    const projectIds = [...new Set(parsedClients.map((client) => String(client.id)).filter(Boolean))];
+    if (projectIds.length > 0) {
+      const activeProjects = await prisma.project.findMany({
+        where: {
+          id: { in: projectIds },
+          ...activeVoiceProjectWhere,
+        },
+        select: { id: true },
+      });
+      if (activeProjects.length !== projectIds.length) {
+        throw new ApiError(400, "One or more projects are deactivated or not active.");
+      }
+    }
+  }
   const scheduledDate = body.scheduledDate ? parseCalendarDate(body.scheduledDate) : null;
   if (body.scheduledDate && !scheduledDate) {
     throw new ApiError(400, "A valid scheduled report date is required.");
@@ -253,7 +280,7 @@ exports.getActiveClients = async (user) => {
 
   return assignments
     .map(a => a.project)
-    .filter(p => p.isRunning === true || p.status === 'ONGOING');
+    .filter(isActiveVoiceProject);
 };
 
 exports.getMyReports = async (user, query) => {
@@ -402,7 +429,7 @@ exports.saveCalendar = async (user, body = {}) => {
     const projects = await prisma.project.findMany({
       where: {
         id: { in: uniqueProjectIds },
-        OR: [{ isRunning: true }, { status: "ONGOING" }],
+        ...activeVoiceProjectWhere,
       },
       select: { id: true, department: { select: { name: true } } },
     });
@@ -526,10 +553,7 @@ exports.getQAMetaAdsTracking = async (query) => {
   // Get active Meta Ads projects
   const activeProjects = await prisma.project.findMany({
     where: {
-      OR: [
-        { isRunning: true },
-        { status: "ONGOING" }
-      ],
+      ...activeVoiceProjectWhere,
       department: {
         name: {
           in: ["Marketing", "Marketing Department", "Meta Ads", "Meta Ads Department"]
