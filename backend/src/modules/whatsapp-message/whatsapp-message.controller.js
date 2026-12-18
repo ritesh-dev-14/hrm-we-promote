@@ -129,6 +129,11 @@ function getCombinedReportTemplateParameters(group, date) {
         : 'Not available'}`,
     ].join('\n')
   ));
+  const seoReportDates = seoReports.map((entry) => (
+    entry.report.checkDate
+      ? formatDateKeyInIST(getDateKeyInIST(entry.report.checkDate))
+      : reportDate
+  ));
   const pendingTasks = formatPendingItems(group.pendingItems);
   const socialMediaReport = group.socialMediaReports[0];
 
@@ -137,7 +142,7 @@ function getCombinedReportTemplateParameters(group, date) {
     totalSpend.toFixed(2),
     String(totalReach),
     String(totalLeads),
-    reportDate,
+    seoReportDates.join('\n') || reportDate,
     seoProjects.join('\nProject: ') || 'Not available',
     seoKeywords.join('\nKeywords: ') || 'Not available',
     rankings.join('\n#') || 'N/A',
@@ -145,6 +150,58 @@ function getCombinedReportTemplateParameters(group, date) {
     socialMediaReport?.nextExpectedUploadDate || 'Not scheduled',
     pendingTasks.length ? pendingTasks.join('\n') : '• None',
   ];
+}
+
+async function getLatestSeoReports(entries, dateKey) {
+  const projectIds = [...new Set(entries.map((entry) => entry.projectId).filter(Boolean))];
+  if (!projectIds.length) return entries;
+
+  const endOfDate = new Date(`${dateKey}T23:59:59.999+05:30`);
+  const reports = await prisma.seoReport.findMany({
+    where: {
+      projectId: { in: projectIds },
+      checkDate: { lte: endOfDate },
+    },
+    select: {
+      id: true,
+      projectId: true,
+      keywords: true,
+      rankingNo: true,
+      checkDate: true,
+      sheetUrl: true,
+      clientContactNumber: true,
+      manager: { select: { name: true } },
+    },
+    orderBy: [{ checkDate: 'desc' }, { createdAt: 'desc' }],
+  });
+
+  const latestReportByProject = new Map();
+  reports.forEach((report) => {
+    if (!latestReportByProject.has(report.projectId)) {
+      latestReportByProject.set(report.projectId, report);
+    }
+  });
+
+  return entries.map((entry) => {
+    const latestReport = latestReportByProject.get(entry.projectId);
+    if (!latestReport) return entry;
+
+    return {
+      ...entry,
+      clientContactNumber: latestReport.clientContactNumber || entry.clientContactNumber,
+      report: {
+        ...entry.report,
+        hasReport: true,
+        reportId: latestReport.id,
+        keywords: latestReport.keywords || [],
+        rankingNo: latestReport.rankingNo,
+        sheetUrl: latestReport.sheetUrl,
+        checkDate: latestReport.checkDate,
+        clientContactNumber: latestReport.clientContactNumber || null,
+        submittedBy: latestReport.manager?.name || null,
+      },
+    };
+  });
 }
 
 function formatPendingItems(items) {
@@ -285,6 +342,7 @@ exports.buildClientMessagePreviews = async (user, options = null) => {
       dailyReportService.getDailyReport(reportUser, { date: yesterday, department: 'marketing' }),
       getSubmittedMarketingReports(yesterday, reportUser),
     ]);
+    report.seo = await getLatestSeoReports(report.seo, today);
     const marketingByProjectId = new Map(
       yesterdayMarketingReport.marketing.map((entry) => [entry.projectId, entry])
     );
