@@ -45,6 +45,33 @@ const activeVoiceProjectWhere = {
   ],
 };
 
+const filterReportsForActiveProjects = async (reports) => {
+  if (!Array.isArray(reports) || reports.length === 0) return [];
+  const projectIds = [...new Set(reports.flatMap((report) =>
+    parseReportClients(report.clients)
+      .map((client) => String(client?.id || ""))
+      .filter(Boolean),
+  ))];
+  if (projectIds.length === 0) return reports;
+
+  const activeProjects = await prisma.project.findMany({
+    where: {
+      id: { in: projectIds },
+      ...activeVoiceProjectWhere,
+    },
+    select: { id: true },
+  });
+  const activeProjectIds = new Set(activeProjects.map((project) => String(project.id)));
+
+  return reports.flatMap((report) => {
+    const activeClients = parseReportClients(report.clients)
+      .filter((client) => activeProjectIds.has(String(client?.id || "")));
+    return activeClients.length > 0
+      ? [{ ...report, clients: activeClients }]
+      : [];
+  });
+};
+
 exports.submitReport = async (user, body, files, singleFile) => {
   const { department, clients, weekNumber, year, reportType: requestedReportType, reason } = body;
   
@@ -289,10 +316,11 @@ exports.getMyReports = async (user, query) => {
   if (weekNumber) where.weekNumber = parseInt(weekNumber);
   if (year) where.year = parseInt(year);
 
-  return prisma.weeklyVoiceReport.findMany({
+  const reports = await prisma.weeklyVoiceReport.findMany({
     where,
     orderBy: { createdAt: 'desc' }
   });
+  return filterReportsForActiveProjects(reports);
 };
 
 exports.getCalendar = async (user, query = {}) => {
@@ -323,6 +351,8 @@ exports.getCalendar = async (user, query = {}) => {
           id: true,
           projectName: true,
           clientName: true,
+          status: true,
+          isRunning: true,
           department: { select: { id: true, name: true } },
           assignments: {
             select: { manager: { select: { id: true, name: true, employeeId: true } } },
@@ -332,23 +362,26 @@ exports.getCalendar = async (user, query = {}) => {
     },
     orderBy: [{ date: "asc" }, { project: { projectName: "asc" } }],
   });
-  if (entries.length === 0) return [];
+  const activeEntries = entries.filter((entry) =>
+    isActiveVoiceProject(entry.project),
+  );
+  if (activeEntries.length === 0) return [];
 
   const periodByDate = new Map(
-    entries.map((entry) => [calendarDateKey(entry.date), getWeeklyPeriod(entry.date)]),
+    activeEntries.map((entry) => [calendarDateKey(entry.date), getWeeklyPeriod(entry.date)]),
   );
   const periods = [...new Map(
     [...periodByDate.values()].map((period) => [`${period.year}:${period.weekNumber}`, period]),
   ).values()];
   const reportDateRanges = [...new Map(
-    entries.map((entry) => {
+    activeEntries.map((entry) => {
       const bounds = getWeeklyPeriodBounds(entry.date);
       return [`${bounds.start.toISOString()}:${bounds.end.toISOString()}`, bounds];
     }),
   ).values()];
   const managerIds = isManager && !canManageCalendar
     ? [user.id]
-    : [...new Set(entries.flatMap((entry) =>
+    : [...new Set(activeEntries.flatMap((entry) =>
       entry.project.assignments.map((assignment) => assignment.manager.id),
     ))];
   const reports = managerIds.length > 0
@@ -369,7 +402,7 @@ exports.getCalendar = async (user, query = {}) => {
     })
     : [];
 
-  return entries.map((entry) => {
+  return activeEntries.map((entry) => {
     const period = periodByDate.get(calendarDateKey(entry.date));
     const projectReports = reports.flatMap((report) => {
       const reportPeriod = report.scheduledDate
@@ -511,7 +544,7 @@ exports.getAllReports = async (query) => {
   if (filters.length === 1) Object.assign(where, filters[0]);
   if (filters.length > 1) where.AND = filters;
 
-  return prisma.weeklyVoiceReport.findMany({
+  const reports = await prisma.weeklyVoiceReport.findMany({
     where,
     include: {
       manager: {
@@ -525,6 +558,7 @@ exports.getAllReports = async (query) => {
     },
     orderBy: { createdAt: 'desc' }
   });
+  return filterReportsForActiveProjects(reports);
 };
 
 exports.getQAMetaAdsTracking = async (query) => {
