@@ -15,6 +15,8 @@ test("calendar includes an undated reason report when the project has one entry 
       id: "project-1",
       projectName: "Project One",
       clientName: "Client One",
+      status: "ONGOING",
+      isRunning: true,
       department: { id: "department-1", name: "Marketing" },
       assignments: [{ manager: { id: "manager-1", name: "Manager One" } }],
     },
@@ -48,6 +50,59 @@ test("calendar includes an undated reason report when the project has one entry 
   }
 });
 
+test("manager calendar includes a co-manager's report for a shared project", async () => {
+  const originalFindEntries = prisma.weeklyVoiceCalendarEntry.findMany;
+  const originalFindReports = prisma.weeklyVoiceReport.findMany;
+  const project = {
+    id: "project-1",
+    projectName: "Project One",
+    clientName: "Client One",
+    status: "ONGOING",
+    isRunning: true,
+    department: { id: "department-1", name: "Marketing" },
+    assignments: [
+      { manager: { id: "manager-1", name: "Manager One" } },
+      { manager: { id: "manager-2", name: "Manager Two" } },
+    ],
+  };
+  let reportQuery;
+  prisma.weeklyVoiceCalendarEntry.findMany = async () => [{
+    id: "calendar-entry-1",
+    projectId: "project-1",
+    date: new Date("2026-12-12T00:00:00.000Z"),
+    project,
+  }];
+  prisma.weeklyVoiceReport.findMany = async (query) => {
+    reportQuery = query;
+    return [{
+      id: "report-1",
+      managerId: "manager-2",
+      year: 2026,
+      weekNumber: 49,
+      scheduledDate: null,
+      clients: [{ id: "project-1" }],
+      reportType: "VOICE",
+      status: "Submitted",
+      qaStatus: "PENDING",
+      manager: { id: "manager-2", name: "Manager Two" },
+    }];
+  };
+
+  try {
+    const entries = await service.getCalendar(
+      { id: "manager-1", role: "MANAGER", roles: ["MANAGER"] },
+      { from: "2026-12-12", to: "2026-12-12" },
+    );
+
+    assert.deepEqual(reportQuery.where.managerId.in, ["manager-1", "manager-2"]);
+    assert.equal(entries[0].reports.length, 1);
+    assert.equal(entries[0].reports[0].manager.id, "manager-2");
+  } finally {
+    prisma.weeklyVoiceCalendarEntry.findMany = originalFindEntries;
+    prisma.weeklyVoiceReport.findMany = originalFindReports;
+  }
+});
+
 test("calendar corrects a legacy report's week using its scheduled date", async () => {
   const originalFindEntries = prisma.weeklyVoiceCalendarEntry.findMany;
   const originalFindReports = prisma.weeklyVoiceReport.findMany;
@@ -55,6 +110,8 @@ test("calendar corrects a legacy report's week using its scheduled date", async 
     id: "project-1",
     projectName: "Project One",
     clientName: "Client One",
+    status: "ONGOING",
+    isRunning: true,
     department: { id: "department-1", name: "Marketing" },
     assignments: [{ manager: { id: "manager-1", name: "Manager One" } }],
   };

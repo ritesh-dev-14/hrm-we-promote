@@ -312,15 +312,44 @@ exports.getActiveClients = async (user) => {
 
 exports.getMyReports = async (user, query) => {
   const { weekNumber, year } = query || {};
-  const where = { managerId: user.id };
+  const assignments = await prisma.projectAssignment.findMany({
+    where: { managerId: user.id },
+    select: {
+      projectId: true,
+      project: {
+        select: {
+          assignments: { select: { managerId: true } },
+        },
+      },
+    },
+  });
+  const projectIds = new Set(assignments.map((assignment) => String(assignment.projectId)));
+  const managerIds = [...new Set([
+    user.id,
+    ...assignments.flatMap((assignment) =>
+      (assignment.project?.assignments || []).map((projectAssignment) => projectAssignment.managerId),
+    ),
+  ])];
+  const where = { managerId: { in: managerIds } };
   if (weekNumber) where.weekNumber = parseInt(weekNumber);
   if (year) where.year = parseInt(year);
 
   const reports = await prisma.weeklyVoiceReport.findMany({
     where,
+    include: {
+      manager: { select: { id: true, name: true, employeeId: true } },
+    },
     orderBy: { createdAt: 'desc' }
   });
-  return filterReportsForActiveProjects(reports);
+  const sharedProjectReports = reports
+    .map((report) => ({
+      ...report,
+      clients: parseReportClients(report.clients)
+        .filter((client) => projectIds.has(String(client?.id || ""))),
+      isOwnReport: report.managerId === user.id,
+    }))
+    .filter((report) => report.clients.length > 0);
+  return filterReportsForActiveProjects(sharedProjectReports);
 };
 
 exports.getCalendar = async (user, query = {}) => {
@@ -379,11 +408,9 @@ exports.getCalendar = async (user, query = {}) => {
       return [`${bounds.start.toISOString()}:${bounds.end.toISOString()}`, bounds];
     }),
   ).values()];
-  const managerIds = isManager && !canManageCalendar
-    ? [user.id]
-    : [...new Set(activeEntries.flatMap((entry) =>
-      entry.project.assignments.map((assignment) => assignment.manager.id),
-    ))];
+  const managerIds = [...new Set(activeEntries.flatMap((entry) =>
+    entry.project.assignments.map((assignment) => assignment.manager.id),
+  ))];
   const reports = managerIds.length > 0
     ? await prisma.weeklyVoiceReport.findMany({
       where: {

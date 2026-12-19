@@ -178,11 +178,30 @@ exports.getManagerLogoutStatus = async (user, dateKey) => {
   const { weekNumber, year } = getWeeklyPeriod(reportDate);
   const reportPeriodBounds = getWeeklyPeriodBounds(reportDate);
 
+  const weeklyVoiceCalendarEntries = await prisma.weeklyVoiceCalendarEntry.findMany({
+    where: {
+      date: new Date(Date.UTC(start.getFullYear(), start.getMonth(), start.getDate())),
+      project: { assignments: { some: { managerId: user.id } } },
+    },
+    select: {
+      id: true,
+      projectId: true,
+      date: true,
+      project: {
+        select: {
+          projectName: true,
+          clientName: true,
+          department: { select: { name: true } },
+          assignments: { select: { managerId: true } },
+        },
+      },
+    },
+  });
+
   // These checks do not depend on each other, so run their database reads together.
   const [
     eaAssignments,
     eaCoordinatorAssignments,
-    weeklyVoiceCalendarEntries,
     submittedReports,
     uploadsSheets,
   ] = await Promise.all([
@@ -233,27 +252,16 @@ exports.getManagerLogoutStatus = async (user, dateKey) => {
         },
       },
     }),
-    prisma.weeklyVoiceCalendarEntry.findMany({
-      where: {
-        date: new Date(Date.UTC(start.getFullYear(), start.getMonth(), start.getDate())),
-        project: { assignments: { some: { managerId: user.id } } },
-      },
-      select: {
-        id: true,
-        projectId: true,
-        date: true,
-        project: {
-          select: {
-            projectName: true,
-            clientName: true,
-            department: { select: { name: true } },
-          },
-        },
-      },
-    }),
     prisma.weeklyVoiceReport.findMany({
       where: {
-        managerId: user.id,
+        managerId: {
+          in: [...new Set([
+            user.id,
+            ...weeklyVoiceCalendarEntries.flatMap((entry) =>
+              (entry.project.assignments || []).map((assignment) => assignment.managerId),
+            ),
+          ])],
+        },
         OR: [
           { weekNumber, year, scheduledDate: null },
           {

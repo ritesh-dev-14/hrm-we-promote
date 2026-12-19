@@ -124,6 +124,56 @@ test("manager pending status counts a legacy report in its scheduled week only",
   }
 });
 
+test("a co-manager's weekly report clears the shared client's pending logout work", async () => {
+  const methods = [
+    [prisma.taskAssignment, "findMany"],
+    [prisma.coordinatorAssignment, "findMany"],
+    [prisma.weeklyVoiceCalendarEntry, "findMany"],
+    [prisma.weeklyVoiceReport, "findMany"],
+    [prisma.projectMonthlySheet, "findMany"],
+  ];
+  const originals = methods.map(([model, method]) => model[method]);
+  prisma.taskAssignment.findMany = async () => [];
+  prisma.coordinatorAssignment.findMany = async () => [];
+  prisma.weeklyVoiceCalendarEntry.findMany = async () => [{
+    id: "entry-1",
+    projectId: "shared-project",
+    date: new Date("2026-06-17T00:00:00.000Z"),
+    project: {
+      projectName: "Shared Project",
+      department: { name: "Marketing" },
+      assignments: [
+        { managerId: "manager-1" },
+        { managerId: "manager-2" },
+      ],
+    },
+  }];
+  prisma.weeklyVoiceReport.findMany = async ({ where }) => {
+    assert.deepEqual(where.managerId.in, ["manager-1", "manager-2"]);
+    return [{
+      managerId: "manager-2",
+      year: 2026,
+      weekNumber: 24,
+      scheduledDate: null,
+      clients: [{ id: "shared-project" }],
+    }];
+  };
+  prisma.projectMonthlySheet.findMany = async () => [];
+
+  try {
+    const result = await managerService.getManagerLogoutStatus(
+      { id: "manager-1" },
+      "2026-06-17",
+    );
+
+    assert.equal(result.pendingWeeklyVoiceReports.length, 0);
+  } finally {
+    methods.forEach(([model, method], index) => {
+      model[method] = originals[index];
+    });
+  }
+});
+
 test("manager pending status recovers an unscheduled report saved with a stale day-of-year week", async () => {
   const methods = [
     [prisma.taskAssignment, "findMany"],

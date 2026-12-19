@@ -19,6 +19,48 @@ test("deactivated projects are excluded from manager active voice projects", asy
   }
 });
 
+test("a manager sees weekly reports submitted by co-managers for shared projects", async () => {
+  const originalAssignmentsFindMany = prisma.projectAssignment.findMany;
+  const originalReportsFindMany = prisma.weeklyVoiceReport.findMany;
+  const originalProjectsFindMany = prisma.project.findMany;
+  prisma.projectAssignment.findMany = async () => [
+    {
+      projectId: "shared-project",
+      project: {
+        assignments: [
+          { managerId: "manager-1" },
+          { managerId: "manager-2" },
+        ],
+      },
+    },
+  ];
+  prisma.weeklyVoiceReport.findMany = async ({ where }) => {
+    assert.deepEqual(where.managerId.in, ["manager-1", "manager-2"]);
+    return [{
+      id: "report-1",
+      managerId: "manager-2",
+      clients: [
+        { id: "shared-project", name: "Shared Project" },
+        { id: "other-project", name: "Other Project" },
+      ],
+      manager: { id: "manager-2", name: "Manager Two" },
+    }];
+  };
+  prisma.project.findMany = async () => [{ id: "shared-project" }];
+
+  try {
+    const reports = await service.getMyReports({ id: "manager-1" }, { year: "2026" });
+
+    assert.equal(reports.length, 1);
+    assert.equal(reports[0].isOwnReport, false);
+    assert.deepEqual(reports[0].clients.map((client) => client.id), ["shared-project"]);
+  } finally {
+    prisma.projectAssignment.findMany = originalAssignmentsFindMany;
+    prisma.weeklyVoiceReport.findMany = originalReportsFindMany;
+    prisma.project.findMany = originalProjectsFindMany;
+  }
+});
+
 test("QA places a report in the month week matching the manager's week-start number", async () => {
   const originalFindProjects = prisma.project.findMany;
   const originalFindReports = prisma.weeklyVoiceReport.findMany;
