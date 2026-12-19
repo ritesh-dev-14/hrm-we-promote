@@ -36,3 +36,15 @@ exports.uploadBuffer = (buffer, options = {}) => {
     streamifier.createReadStream(buffer).pipe(uploadStream);
   });
 };
+
+exports.getVideoDeliveryUrl = (publicId, format) => {
+  if (!publicId) {
+    throw new Error("A Cloudinary public ID is required to build a video delivery URL.");
+  }
+
+  return cloudinary.url(publicId, {
+    resource_type: "video",
+    secure: true,
+    format,
+  });
+};

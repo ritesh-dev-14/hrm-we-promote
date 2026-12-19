@@ -33,6 +33,9 @@ const parseReportClients = (clients) => {
   }
 };
 
+const isThreeGpRecording = (file) =>
+  file.mimetype === "video/3gpp" || /\.3gp$/i.test(file.originalname || "");
+
 const isActiveVoiceProject = (project) =>
   project?.status !== "PAUSED" &&
   (project?.isRunning === true || project?.status === "ONGOING");
@@ -143,7 +146,12 @@ exports.submitReport = async (user, body, files, singleFile) => {
     audioFiles = Array.isArray(files.audio) ? files.audio : [files.audio];
   } else if (Array.isArray(files)) {
     audioFiles = files.filter(
-      (f) => f.fieldname === "audio" || f.fieldname === "audio[]" || f.mimetype.startsWith("audio/") || f.mimetype === "video/mp4"
+      (f) =>
+        f.fieldname === "audio" ||
+        f.fieldname === "audio[]" ||
+        f.mimetype.startsWith("audio/") ||
+        f.mimetype === "video/mp4" ||
+        isThreeGpRecording(f)
     );
   }
 
@@ -186,11 +194,12 @@ exports.submitReport = async (user, body, files, singleFile) => {
     const invalidFile = audioFiles.find((audioFile) =>
       !audioFile.mimetype?.startsWith("audio/") &&
       audioFile.mimetype !== "video/mp4" &&
+      !isThreeGpRecording(audioFile) &&
       !/\.mp4$/i.test(audioFile.originalname || "")
     );
-    if (invalidFile) throw new ApiError(400, "Please upload supported audio or MP4 files.");
+    if (invalidFile) throw new ApiError(400, "Please upload supported audio, MP4, or 3GP files.");
 
-    const uploadResults = await Promise.all(
+    const uploadedAudioUrls = await Promise.all(
       audioFiles.map((audioFile) =>
         cloudinary.uploadBuffer(audioFile.buffer, {
           folder: "weekly_voice_reports",
@@ -198,7 +207,12 @@ exports.submitReport = async (user, body, files, singleFile) => {
         })
       )
     );
-    audioUrls = uploadResults.map((result) => result.secure_url);
+    audioUrls = uploadedAudioUrls.map((result, index) => {
+      if (isThreeGpRecording(audioFiles[index])) {
+        return cloudinary.getVideoDeliveryUrl(result.public_id, "mp4");
+      }
+      return result.secure_url;
+    });
   } else if (reportType === "SCREENSHOTS") {
     if (!screenshotFiles || screenshotFiles.length === 0) {
       throw new ApiError(400, "Please upload at least one conversation screenshot.");
