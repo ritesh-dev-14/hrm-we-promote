@@ -53,23 +53,7 @@ const notifyAllUsersAboutUpload = async (upload) => {
     // 2. Increment sidebar unread badge
     incrementUnread(targetUser.id, "projects").catch(() => {});
 
-    // 3. Emit real-time WebSocket popup to the specific user's room
-    if (global.io) {
-      global.io.to(`user-${targetUser.id}`).emit("today-upload-popup", {
-        type: "TODAY_UPLOAD",
-        title: notificationTitle,
-        message: notificationMessage,
-        uploadId: upload.id,
-        projectName: upload.projectName,
-        clientName: upload.clientName,
-        totalUploads: upload.totalUploads,
-        uploadDate: upload.uploadDate,
-        items: upload.items || [],
-        timestamp: new Date(),
-      });
-    }
-
-    // 4. Send email notification
+    // 3. Send email notification
     if (targetUser.email) {
       mailService
         .sendTodayUploadNotification({

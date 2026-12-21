@@ -94,20 +94,6 @@ const notifyAllUsersAboutMonthlySheetDay = async (project, day) => {
 
     incrementUnread(targetUser.id, "projects").catch(() => { });
 
-    if (global.io) {
-      global.io.to(`user-${targetUser.id}`).emit("today-upload-popup", {
-        type: "TODAY_UPLOAD",
-        title: notificationTitle,
-        message: notificationMessage,
-        uploadId: day.id,
-        projectName: project.projectName,
-        clientName: project.clientName,
-        totalUploads: 1,
-        uploadDate: day.date,
-        items,
-        timestamp: new Date(),
-      });
-    }
 
     if (targetUser.email) {
       mailService
