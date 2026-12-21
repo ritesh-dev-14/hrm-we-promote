@@ -1,3 +1,13 @@
+const normalizeDepartmentName = (department) => {
+  const normalized = String(department || "").trim().replace(/\s+/g, " ").toLowerCase();
+  if (normalized.includes("seo")) return "SEO Department";
+  if (normalized.includes("social") || normalized.includes("smm")) return "Social Media Department";
+  if (normalized.includes("marketing") || normalized.includes("meta") || normalized.includes("ads")) {
+    return "Marketing Department";
+  }
+  return String(department || "").trim().replace(/\s+/g, " ");
+};
+
 const getDepartmentReportFilter = (department) => {
   const normalizedDepartment = String(department || "").toLowerCase();
   let terms = [];
@@ -70,6 +80,7 @@ const getMonthWeeks = (year, monthIndex) => {
 };
 
 module.exports = {
+  normalizeDepartmentName,
   getDepartmentReportFilter,
   getWeeklyPeriod,
   getWeeklyPeriodBounds,

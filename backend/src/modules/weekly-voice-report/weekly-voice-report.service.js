@@ -2,6 +2,7 @@ const prisma = require("../../config/prisma");
 const ApiError = require("../../utils/ApiError");
 const cloudinary = require("../../utils/cloudinary");
 const {
+  normalizeDepartmentName,
   getDepartmentReportFilter,
   getWeeklyPeriod,
   getWeeklyPeriodBounds,
@@ -476,7 +477,15 @@ exports.getCalendar = async (user, query = {}) => {
       weekNumber: period.weekNumber,
       year: period.year,
       projectId: entry.projectId,
-      project: entry.project,
+      project: {
+        ...entry.project,
+        department: entry.project.department
+          ? {
+            ...entry.project.department,
+            name: normalizeDepartmentName(entry.project.department.name),
+          }
+          : null,
+      },
       reports: projectReports,
     };
   });
