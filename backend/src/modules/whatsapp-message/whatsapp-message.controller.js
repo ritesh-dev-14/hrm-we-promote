@@ -7,6 +7,9 @@ const ERRORS = require('../../utils/errors');
 const prisma = require('../../config/prisma');
 const dailyReportService = require('../daily-report/daily-report.service');
 
+const clientMessagePreviewCache = new Map();
+const CLIENT_MESSAGE_PREVIEW_CACHE_MS = 30 * 1000;
+
 const normalizePhoneKey = (phone) => {
   let digits = String(phone || '').replace(/\D/g, '');
   if (!digits) return null;
@@ -326,6 +329,7 @@ exports.getMessagePreviews = async (req, res, next) => {
       page,
       limit,
       search,
+      refresh: String(req.query.refresh || '') === '1',
     });
     res.status(200).json({ success: true, ...result });
   } catch (error) {
@@ -334,6 +338,20 @@ exports.getMessagePreviews = async (req, res, next) => {
 };
 
 exports.buildClientMessagePreviews = async (user, options = null) => {
+    const cacheOptions = options || {};
+    const cacheKey = [
+      getDateKeyInIST(),
+      cacheOptions.page || 1,
+      cacheOptions.limit || 12,
+      String(cacheOptions.search || '').trim().toLowerCase(),
+    ].join(':');
+    if (!cacheOptions.refresh) {
+      const cached = clientMessagePreviewCache.get(cacheKey);
+      if (cached && Date.now() - cached.createdAt < CLIENT_MESSAGE_PREVIEW_CACHE_MS) {
+        return cached.result;
+      }
+    }
+
     const today = getDateKeyInIST();
     const yesterday = shiftDateKey(today, -1);
     const reportUser = { ...user, role: 'ADMIN' };
@@ -402,24 +420,41 @@ exports.buildClientMessagePreviews = async (user, options = null) => {
       pagination = pagedGroups.pagination;
     }
 
-    await Promise.all(grouped.map(async (group) => {
-      const socialProjects = group.socialMedia.map((entry) => ({
-        id: entry.projectId,
-        projectName: entry.projectName,
-      }));
-      const shootStatusDate = new Date(`${today}T00:00:00.000Z`);
-      const shootStatusEntries = await prisma.projectShootStatus.findMany({
-        where: {
-          projectId: { in: socialProjects.map((project) => project.id) },
-          statusDate: shootStatusDate,
-        },
+    const pageSocialProjects = [];
+    const pageSocialProjectIds = new Set();
+    grouped.forEach((group) => {
+      group.socialMedia.forEach((entry) => {
+        if (!pageSocialProjectIds.has(entry.projectId)) {
+          pageSocialProjectIds.add(entry.projectId);
+          pageSocialProjects.push({
+            id: entry.projectId,
+            projectName: entry.projectName,
+          });
+        }
       });
-      const shootInfoByProjectId = new Map(
-        shootStatusEntries.map((entry) => [entry.projectId, entry])
-      );
-      const contentDates = await dailyReportService.getSocialMediaContentDates(socialProjects, today);
+    });
+
+    const shootStatusDate = new Date(`${today}T00:00:00.000Z`);
+    const [pageShootStatusEntries, pageContentDates] = await Promise.all([
+      pageSocialProjects.length
+        ? prisma.projectShootStatus.findMany({
+          where: {
+            projectId: { in: pageSocialProjects.map((project) => project.id) },
+            statusDate: shootStatusDate,
+          },
+        })
+        : Promise.resolve([]),
+      pageSocialProjects.length
+        ? dailyReportService.getSocialMediaContentDates(pageSocialProjects, today)
+        : Promise.resolve(new Map()),
+    ]);
+    const shootInfoByProjectId = new Map(
+      pageShootStatusEntries.map((entry) => [entry.projectId, entry])
+    );
+
+    grouped.forEach((group) => {
       group.socialMediaReports = group.socialMedia.map((socialMediaEntry) => {
-        const dates = contentDates.get(socialMediaEntry.projectId);
+        const dates = pageContentDates.get(socialMediaEntry.projectId);
         const shootInfo = shootInfoByProjectId.get(socialMediaEntry.projectId);
         return {
           projectName: socialMediaEntry.projectName,
@@ -443,7 +478,7 @@ exports.buildClientMessagePreviews = async (user, options = null) => {
         const rightTimestamp = Number.isNaN(rightDate) ? 0 : rightDate;
         return rightTimestamp - leftTimestamp;
       });
-    }));
+    });
     const allProjectIds = [...new Set(grouped.flatMap((group) => group.projects.map((project) => project.id)))];
     const pendingItems = allProjectIds.length
       ? await prisma.projectPendingItem.findMany({
@@ -511,7 +546,15 @@ exports.buildClientMessagePreviews = async (user, options = null) => {
         messageBody: formatCombinedClientMessage(templateParameters),
       };
     });
-    return pagination ? { data: previews, pagination } : previews;
+    const result = pagination ? { data: previews, pagination } : previews;
+    if (!cacheOptions.refresh) {
+      clientMessagePreviewCache.set(cacheKey, { createdAt: Date.now(), result });
+    }
+    if (clientMessagePreviewCache.size > 200) {
+      const oldestKey = clientMessagePreviewCache.keys().next().value;
+      clientMessagePreviewCache.delete(oldestKey);
+    }
+    return result;
 };
 
 /**
