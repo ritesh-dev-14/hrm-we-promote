@@ -5,15 +5,19 @@ const ApiError = require("../../utils/ApiError");
 const ERRORS = require("../../utils/errors");
 
 exports.login = async (data) => {
-  const user = await prisma.user.findUnique({
-    where: { email: data.email },
-    include: {
-      department: true,
-      userDepartments: {
-        include: { department: true }
-      }
-    }
-  });
+  const email = String(data.email).trim();
+  const include = {
+    department: true,
+    userDepartments: {
+      include: { department: true },
+    },
+  };
+  const user =
+    (await prisma.user.findUnique({ where: { email }, include })) ||
+    (await prisma.user.findFirst({
+      where: { email: { equals: email, mode: "insensitive" } },
+      include,
+    }));
 
   if (!user) {
     throw new ApiError(401, ERRORS.AUTH.INVALID_CREDENTIALS);

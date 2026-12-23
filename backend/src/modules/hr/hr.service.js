@@ -526,8 +526,9 @@ exports.deleteManager = async (employeeId) => {
 
 
 exports.createEmployee = async (user, body) => {
-  const existingUser = await prisma.user.findUnique({
-    where: { email: body.email },
+  const email = String(body.email).trim().toLowerCase();
+  const existingUser = await prisma.user.findFirst({
+    where: { email: { equals: email, mode: "insensitive" } },
   });
 
   if (existingUser) {
@@ -576,7 +577,7 @@ exports.createEmployee = async (user, body) => {
     data: {
       employeeId: body.employeeId || "EMP-" + Date.now(),
       name: body.name,
-      email: body.email,
+      email,
       ...(hashed && { password: hashed }),
       role: body.role,
       roles: getRoles(body.role, body.roles || [body.role]),
@@ -851,7 +852,9 @@ exports.updateEmployee = async (employeeId, body) => {
       where: { employeeId },
       data: {
         name: body.name,
-        email: body.email,
+        email: body.email !== undefined
+          ? String(body.email).trim().toLowerCase()
+          : undefined,
         position: body.position,
         probationPeriod: body.probationPeriod !== undefined ? body.probationPeriod : undefined,
         role: body.role,
@@ -894,7 +897,7 @@ exports.updateEmployee = async (employeeId, body) => {
         },
       },
     });
-  });
+  }, { maxWait: 10000, timeout: 15000 });
 
   return serializeEmployeeRecord(updatedEmployee);
 };
