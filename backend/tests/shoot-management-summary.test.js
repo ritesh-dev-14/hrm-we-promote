@@ -282,8 +282,9 @@ test('buildWorkspaceSummaries groups all shoots under one workspace', () => {
       id: 'workspace-test',
       name: 'test',
       project: null,
+      createdBy: { id: 'manager-test', name: 'Manager Test' },
       tasks: [
-        { id: 'shoot-jest', title: 'jest', noOfReels: 10, noOfPics: 10, extraContent: [], subtasks: [] },
+        { id: 'shoot-jest', title: 'jest', date: '2026-12-17', noOfReels: 10, noOfPics: 10, extraContent: [], subtasks: [] },
         { id: 'shoot-jask', title: 'jask', noOfReels: 20, noOfPics: 20, extraContent: [], subtasks: [] },
       ],
     },
@@ -291,7 +292,9 @@ test('buildWorkspaceSummaries groups all shoots under one workspace', () => {
 
   assert.equal(workspaces.length, 1);
   assert.equal(workspaces[0].name, 'test');
+  assert.equal(workspaces[0].createdBy.name, 'Manager Test');
   assert.equal(workspaces[0].shoots.length, 2);
+  assert.equal(workspaces[0].shoots[0].date, '2026-12-17');
   assert.equal(workspaces[0].totalReels, 30);
   assert.equal(workspaces[0].totalPics, 30);
   assert.equal(workspaces[0].pendingForEdit, 0);

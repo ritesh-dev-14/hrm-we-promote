@@ -538,6 +538,7 @@ const formatShootManagementWorkspace = (workspace) => {
     shoots: tasks.map((task) => ({
       id: task.id,
       name: task.title,
+      date: task.date,
       totalReels: Number(task.noOfReels || 0),
       totalPics: Number(task.noOfPics || 0),
       extraReels: countExtraContent(task.extraContent, "REEL"),
